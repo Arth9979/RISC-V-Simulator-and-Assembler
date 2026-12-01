@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -135,6 +136,9 @@ struct CycleInfo {
     PredictorEvent bp;
     std::vector<Event> events;         // kernel events (traps, exits, switches)
     int pid = 0;
+    uint64_t cycle = 0;                // cycle count after this step
+    uint32_t pc = 0;                   // next fetch address after this step
+    bool breakpoint = false;           // this step stopped at a breakpoint
 };
 
 class BranchPredictor {
@@ -167,6 +171,11 @@ public:
 
     Status step();                                  // one cycle (pipelined) or one instruction (single-cycle)
     Status run(uint64_t maxSteps = ~0ull);          // until finished, a breakpoint, or the cycle limit
+
+    // Pause when an instruction at one of these addresses is fetched (pipeline) or is about to execute
+    // (single-cycle). The next step() resumes.
+    void setBreakpoints(const std::vector<uint32_t> &pcs) { breakpoints_ = std::set<uint32_t>(pcs.begin(), pcs.end()); }
+    const std::set<uint32_t> &breakpoints() const { return breakpoints_; }
     Status status() const { return status_; }
 
     // ---- inspection
@@ -194,6 +203,7 @@ private:
     CycleInfo last_;
     std::vector<Event> log_;
     Status status_ = Status::Running;
+    std::set<uint32_t> breakpoints_;
 
     // CPU state of the running process
     int pid_ = 0;

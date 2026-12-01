@@ -8,12 +8,14 @@
 //   sim.state(includeEvents)                -> the same JSON as `rvsim --json`
 //   sim.memory(pid, addr, words)            -> [word, ...]
 //   sim.events(start, max)                  -> {total, events: [...]}
+//   sim.setBreakpoints(UIntList of pcs)     pause when one of them is fetched; kept across load()
 //   sim.predictor(), sim.vm(), sim.listing(pid)
 //
 // Every method returns a JSON string; the caller parses it. Options are a plain object whose fields
 // mirror the rvsim command-line options (see Options below).
 #include <emscripten/bind.h>
 
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -93,6 +95,7 @@ public:
                 j.beginObject().field("file", "").field("line", 0).field("message", err).endObject();
             } else {
                 machine_ = std::move(m);
+                machine_->setBreakpoints(breakpoints_);
             }
         }
         j.endArray().field("ok", ok).endObject();
@@ -134,27 +137,32 @@ public:
         return j.str();
     }
 
+    void setBreakpoints(const std::vector<unsigned> &pcs) {
+        breakpoints_.assign(pcs.begin(), pcs.end());
+        if (machine_) machine_->setBreakpoints(breakpoints_);
+    }
+
     std::string predictor() const { return machine_ ? predictorJson(*machine_) : "null"; }
     std::string vm() const { return machine_ ? vmDetailJson(*machine_) : "null"; }
     std::string listing(int pid) const { return machine_ ? listingJson(machine_->program(pid)) : "null"; }
 
 private:
     std::unique_ptr<Machine> machine_;
+    std::vector<uint32_t> breakpoints_;
 
     std::string advance(uint64_t n) {
         if (!machine_) return errorJson("no program loaded");
-        // Short steps report every cycle (for the pipeline view); long runs only the final one.
-        const bool everyCycle = n <= kCycleHistory;
-        std::vector<std::string> cycles;
+        // Keep the most recent cycles (all of them for short steps) for the pipeline diagram.
+        std::deque<CycleInfo> recent;
         Status st = machine_->status();
-        uint64_t done = 0;
-        for (; done < n; done++) {
-            if (done > 0 && st != Status::Running) break;
+        for (uint64_t done = 0; done < n; done++) {
             st = machine_->step();
-            if (everyCycle) cycles.push_back(cycleJson(*machine_));
-            if (st != Status::Running) { done++; break; }
+            recent.push_back(machine_->lastCycle());
+            if (recent.size() > kCycleHistory) recent.pop_front();
+            if (st != Status::Running) break;
         }
-        if (!everyCycle && machine_->stats().cycles > 0) cycles.push_back(cycleJson(*machine_));
+        std::vector<std::string> cycles;
+        for (const CycleInfo &ci : recent) cycles.push_back(cycleJson(ci));
         Json j;
         j.beginObject().field("status", statusName(st)).field("cycle", machine_->stats().cycles).key("cycles").beginArray();
         for (const std::string &c : cycles) j.raw(c);
@@ -196,6 +204,7 @@ private:
 EMSCRIPTEN_BINDINGS(rvsim) {
     using namespace emscripten;
     register_vector<std::string>("StringList");
+    register_vector<unsigned>("UIntList");
     value_object<Options>("Options")
         .field("model", &Options::model)
         .field("forwarding", &Options::forwarding)
@@ -225,6 +234,7 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .function("state", &Simulator::state)
         .function("memory", &Simulator::memory)
         .function("events", &Simulator::events)
+        .function("setBreakpoints", &Simulator::setBreakpoints)
         .function("predictor", &Simulator::predictor)
         .function("vm", &Simulator::vm)
         .function("listing", &Simulator::listing);

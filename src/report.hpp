@@ -24,6 +24,7 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
 
 // One line describing the last cycle: what each stage held, stalls, flushes, forwarding, events.
 std::string cycleJson(const Machine &m);
+std::string cycleJson(const CycleInfo &ci);
 
 // Human-readable summary.
 std::string summaryText(const Machine &m);
