@@ -1,0 +1,193 @@
+// The simulated computer: a CPU (5-stage pipeline or single-cycle), its memory system and a small
+// kernel (traps, system calls, round-robin scheduling of several processes).
+//
+// Memory model. Every process has the same address space in every mode: code at 0x0 (read/execute),
+// data at 0x10000000 (read/write), a heap after the data (grown with sbrk), and a stack below
+// 0x80000000. A load from an unmapped address, a store to the code, a misaligned access, an illegal
+// instruction, ... kill the process in every mode, so a program behaves identically whatever the
+// configuration; only timing and paging statistics change.
+//   * virtualMemory = false: ideal memory. Pages are always available and translation is free.
+//   * virtualMemory = true: demand paging with a limited number of frames, a TLB and replacement;
+//     a missing page traps to the kernel, which loads it, and the instruction restarts.
+//
+// Traps are precise in both CPU models. In the pipeline, every trap is taken when the instruction
+// reaches MEM: everything older has written back, nothing younger has had an effect.
+//
+// The class does no file or console I/O: callers read its state through the accessors.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "isa.hpp"
+#include "program.hpp"
+#include "vmm.hpp"
+
+namespace rv {
+
+enum class CpuModel { Pipelined, SingleCycle };
+enum class PredictorKind { Static, OneBit, TwoBit };   // Static: always predict not taken
+
+struct MachineConfig {
+    CpuModel model = CpuModel::Pipelined;
+    bool forwarding = true;
+    PredictorKind predictor = PredictorKind::TwoBit;
+    unsigned btbEntries = 16;
+    bool virtualMemory = false;
+    vmm::Config vm;                    // paging parameters (virtualMemory), stack / heap sizes (always)
+    uint64_t maxCycles = 10000000;
+    std::vector<vmm::RefEntry> optReferences;   // future reference string for the Optimal policy;
+    bool haveOptReferences = false;             // recorded by a pre-run when not given
+};
+
+struct Stats {
+    uint64_t cycles = 0;
+    uint64_t instructions = 0;          // retired, i.e. on the correct path and completed
+    uint64_t alu = 0, loads = 0, stores = 0, branches = 0, jumps = 0, system = 0;
+    uint64_t dataHazards = 0;           // times the pipeline stalled for a data dependency
+    uint64_t dataStallCycles = 0;
+    uint64_t mispredictions = 0;        // branches / jumps whose next pc was predicted wrongly
+    uint64_t controlStallCycles = 0;    // cycles lost to those (2 per misprediction)
+    uint64_t branchesTaken = 0;
+    uint64_t vmStallCycles = 0;         // pipeline frozen by page walks, fault service, context switches
+    uint64_t traps = 0;
+    uint64_t contextSwitches = 0;
+    double cpi() const { return instructions ? double(cycles) / double(instructions) : 0.0; }
+};
+
+enum class Trap : uint8_t {
+    None, FetchFault, MisalignedFetch, Illegal, EndOfProgram, Ecall, Ebreak,
+    LoadMisaligned, StoreMisaligned, LoadFault, StoreFault,
+};
+const char *trapName(Trap t);
+
+// An instruction in flight (one pipeline register), or the instruction just executed.
+struct Slot {
+    bool valid = false;
+    uint32_t pc = 0;
+    Inst in;
+    uint64_t seq = 0;                  // fetch order
+    uint32_t predicted = 0;            // next pc predicted at fetch
+    Trap trap = Trap::None;
+    vmm::Fault fault = vmm::FAULT_NONE;
+    uint32_t a = 0, b = 0;             // operand values
+    ExecResult ex;
+    uint32_t result = 0;               // value written to rd
+    bool mispredicted = false;
+};
+
+enum class Stage { IF, ID, EX, MEM, WB };
+
+struct Forward {
+    Stage to;          // stage that received the value
+    uint8_t reg;
+    Stage from;        // stage that supplied it (EX/MEM -> EX shows as MEM, MEM/WB -> EX as WB)
+    uint32_t value;
+};
+
+// What happened in the last step, for visualisation.
+struct CycleInfo {
+    Slot stage[5];                     // contents of IF, ID, EX, MEM, WB during the cycle
+    bool stalled = false;              // ID held back by a data hazard
+    bool flushed = false;              // a misprediction squashed IF and ID
+    std::vector<Forward> forwards;
+    std::vector<std::string> events;   // kernel events (traps, exits, switches)
+    int pid = 0;
+};
+
+class BranchPredictor {
+public:
+    struct Entry { bool valid = false; uint32_t pc = 0, target = 0; uint8_t counter = 0; };
+    BranchPredictor(PredictorKind kind, unsigned entries);
+    uint32_t predict(uint32_t pc) const;                       // next pc
+    void update(uint32_t pc, bool taken, uint32_t target);
+    void reset();
+    const std::vector<Entry> &entries() const { return table_; }
+    PredictorKind kind() const { return kind_; }
+private:
+    PredictorKind kind_;
+    std::vector<Entry> table_;
+    bool predictTaken(const Entry &e) const;
+};
+
+enum class Status { Running, Finished, Breakpoint, CycleLimit };
+const char *statusName(Status s);
+
+class Machine {
+public:
+    explicit Machine(const MachineConfig &cfg);
+    ~Machine();
+
+    // Create one process per program and start the first. False (with `err`) on a bad configuration.
+    bool load(const std::vector<Program> &programs, std::string &err);
+
+    Status step();                                  // one cycle (pipelined) or one instruction (single-cycle)
+    Status run(uint64_t maxSteps = ~0ull);          // until finished, a breakpoint, or the cycle limit
+    Status status() const { return status_; }
+
+    // ---- inspection
+    const MachineConfig &config() const { return cfg_; }
+    const Stats &stats() const { return stats_; }
+    const CycleInfo &lastCycle() const { return last_; }
+    const std::vector<std::string> &eventLog() const { return log_; }
+    int currentPid() const { return pid_; }
+    uint32_t pc() const { return pc_; }
+    std::vector<int> pids() const;
+    uint32_t reg(int pid, unsigned r) const;        // registers of any process (live ones from the CPU)
+    uint32_t pcOf(int pid) const;
+    uint8_t readByte(int pid, uint32_t addr) const; // no side effects; works after the process exited
+    uint32_t readWord(int pid, uint32_t addr) const;
+    const Program &program(int pid) const;
+    const vmm::VMM &vm() const { return *vm_; }
+    const BranchPredictor &predictor() const { return bp_; }
+
+private:
+    MachineConfig cfg_;
+    std::unique_ptr<vmm::VMM> vm_;
+    std::vector<Program> programs_;     // index pid - 1
+    BranchPredictor bp_;
+    Stats stats_;
+    CycleInfo last_;
+    std::vector<std::string> log_;
+    Status status_ = Status::Running;
+
+    // CPU state of the running process
+    int pid_ = 0;
+    uint32_t x_[32] = {};
+    uint32_t pc_ = 0;
+    uint64_t seq_ = 0;
+    uint64_t slice_ = 0;               // instructions retired in the current time slice
+    uint64_t pendingStall_ = 0;        // frozen cycles to add at the end of this step
+    bool fetchBlocked_ = false;        // a trapping instruction was fetched: wait for it (or a redirect)
+    Slot ifid_, idex_, exmem_, memwb_; // pipeline registers
+
+    // ---- shared pieces
+    uint32_t textEnd() const;
+    vmm::Fault probe(uint32_t addr, vmm::Access acc, bool pinCode, uint32_t codePc);
+    Slot fetchSlot(uint32_t pc);
+    // Memory part of an instruction. Returns Trap::None after doing the access (and committing the
+    // references), or the trap to take; nothing is changed when it traps.
+    Trap memoryAccess(Slot &s, uint32_t storeData);
+    void retire(const Slot &s);
+    void writeReg(unsigned rd, uint32_t v) { if (rd) x_[rd] = v; }
+
+    // ---- kernel
+    void takeTrap(const Slot &s, Trap t, uint32_t addr);   // the CPU has already squashed younger work
+    void kill(const std::string &reason, int code, uint32_t atPc);
+    void afterExit();
+    void switchTo(int pid);
+    void saveContext(uint32_t resumePc);
+    void loadContext(int pid);
+    bool preemptDue() const;
+    void event(const std::string &text);
+
+    // ---- CPU models
+    void cyclePipelined();
+    void stepSingleCycle();
+    void squashPipeline();
+    bool dependsOn(const Slot &consumer, const Slot &producer) const;
+};
+
+}  // namespace rv

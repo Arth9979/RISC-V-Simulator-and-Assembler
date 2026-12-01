@@ -1,14 +1,4 @@
+build/
 *.o
 __pycache__/
-CS204_Phase1/assembler
-CS204_Phase1/output.mc.bin
-CS204_Phase3/simulator
-CS204_Phase3/risc_v_simulator
-CS204_Phase3/vmsim
-# run outputs
-CS204_Phase3/sim_state.dat
-CS204_Phase3/cycle_snapshots.log
-CS204_Phase3/stats.out
-CS204_Phase3/register.mem
-CS204_Phase3/D_Memory.mem
-CS204_Phase3/stack_mem.mem
+fuzz-failures/

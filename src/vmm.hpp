@@ -14,8 +14,7 @@
 //     if (f != FAULT_NONE) { vm.handleFault(...); retry }   // kernel services it (or kills the process)
 //     cycles = vm.commit(pid, vaddr, type);                 // TLB, referenced/dirty bits, LRU, statistics
 // vm.access() bundles those steps for callers that have no pipeline to restart (tools, tests, kernel).
-#ifndef VMM_H
-#define VMM_H
+#pragma once
 
 #include <cstdint>
 #include <deque>
@@ -117,7 +116,7 @@ struct Process {
     uint32_t pc = 0;
     int exitCode = 0;
     std::string termReason;                 // "" while alive; "exit", or why it was killed
-    std::vector<uint32_t> finalData, finalStack;   // memory image kept at termination (first 64 words each)
+    std::map<uint32_t, std::vector<uint8_t>> finalPages;   // vpn -> page bytes, kept at termination for inspection
     std::string console;                    // everything it printed through ecall
     ProcStats stats;
     Process() { for (int i = 0; i < 32; i++) regs[i] = 0; }
@@ -173,6 +172,7 @@ public:
     // physical data access; the page must be present (call check()/handleFault() first)
     bool peekWord(int pid, uint32_t vaddr, uint32_t &word) const;           // pure instruction fetch
     uint32_t debugLoad32(int pid, uint32_t vaddr) const;                    // no side effects: frame, else backing store, else 0
+    uint8_t debugByte(int pid, uint32_t vaddr) const;                       // same, one byte; also works after the process exited
     uint32_t load(int pid, uint32_t vaddr, uint32_t size) const;            // little endian, zero extended
     void store(int pid, uint32_t vaddr, uint32_t size, uint32_t value);
     // byte-level API that crosses page boundaries and services faults (tools, tests, kernel)
@@ -259,4 +259,3 @@ private:
 
 }  // namespace vmm
 
-#endif

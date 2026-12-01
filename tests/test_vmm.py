@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PHASE3 = os.path.join(ROOT, "CS204_Phase3")
+SRC = os.path.join(ROOT, "src")
 DATA_BASE = 0x10000000
 
 
@@ -104,8 +104,8 @@ def simulate(trace, frames, policy, page_size, tlb_entries=0, tlb_policy="lru"):
 # ------------------------------------------------------------------ driver
 def build(scratch):
     exe = os.path.join(scratch, "vmsim")
-    r = subprocess.run(["g++", "-std=c++11", "-O1", "-o", exe, os.path.join(PHASE3, "vmsim.cpp"),
-                        os.path.join(PHASE3, "vmm.cpp")], capture_output=True, text=True)
+    r = subprocess.run(["g++", "-std=c++17", "-O1", "-o", exe, os.path.join(SRC, "tools", "vmsim.cpp"),
+                        os.path.join(SRC, "vmm.cpp")], capture_output=True, text=True)
     if r.returncode:
         sys.exit("build failed:\n" + r.stderr)
     return exe

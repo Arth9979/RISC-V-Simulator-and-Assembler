@@ -15,8 +15,8 @@ Patterns:  seq (sweep the array), stride (one word per page, cyclic), random, ho
 the first fifth of the array).  For the CPU-free version with larger traces use `vmsim --compare`.
 """
 import argparse
+import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -73,19 +73,10 @@ def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600)
 
 
-def parse(workdir):
-    vm = {}
-    for line in open(os.path.join(workdir, "vm_stats.out")):
-        k, _, v = line.rstrip("\n").partition(": ")
-        vm[k] = v
-    cpu = {}
-    for line in open(os.path.join(workdir, "stats.out")):
-        m = re.match(r"([^:]+): (\d+(?:\.\d+)?)\s*$", line)
-        if m:
-            cpu[m.group(1)] = float(m.group(2))
-    state = vm.get("P1 State", "")
-    m = re.search(r"code (-?\d+)", state)
-    return vm, cpu, int(m.group(1)) if m else None
+def parse(path):
+    state = json.load(open(path))
+    p = state["processes"][0]
+    return state["vm"], state["stats"], p.get("exitCode") if p.get("reason") == "exit" else None
 
 
 def main():
@@ -97,39 +88,38 @@ def main():
     ap.add_argument("--frames", default="4,8,12,16")
     ap.add_argument("--tlb", type=int, default=8)
     ap.add_argument("--policies", default=",".join(POLICIES))
-    ap.add_argument("--no-pipeline", action="store_true", help="use the non-pipelined model")
+    ap.add_argument("--no-pipeline", action="store_true", help="use the single-cycle CPU")
     ap.add_argument("--csv", action="store_true")
     ap.add_argument("--markdown", metavar="FILE", help="also write a Markdown report")
     args = ap.parse_args()
 
     scratch = tempfile.mkdtemp(prefix="vm-bench-")
-    asm_bin, sim = build(scratch)
+    _, sim, _ = build(os.path.join(scratch, "build"))
     patterns = PATTERNS if args.pattern == "all" else args.pattern.split(",")
     frames = [int(f) for f in args.frames.split(",")]
     policies = args.policies.split(",")
     rows, md = [], []
     for pattern in patterns:
         src = os.path.join(scratch, pattern + ".asm")
-        mc = os.path.join(scratch, pattern + ".mc")
         open(src, "w").write(generate(pattern, args.pages, args.page_size, args.accesses))
-        r = run([asm_bin, src, mc], scratch)
-        if r.returncode:
-            sys.exit("assembler failed: " + r.stderr)
         checksums = set()
         for nframes in frames:
             for policy in policies:
-                work = tempfile.mkdtemp(dir=scratch)
-                cmd = [sim, "--vm", "--vm-frames", str(nframes), "--vm-page-size", str(args.page_size), "--vm-policy", policy,
-                       "--vm-tlb", str(args.tlb), "--input", mc] + (["--no-pipeline"] if args.no_pipeline else [])
-                res = run(cmd, work)
+                out = os.path.join(scratch, "%s-%d-%s.json" % (pattern, nframes, policy))
+                cmd = [sim, "-q", "--json", out, "--vm", "--frames", str(nframes), "--page-size", str(args.page_size),
+                       "--policy", policy, "--tlb", str(args.tlb), src] + (["--single-cycle"] if args.no_pipeline else [])
+                res = run(cmd, scratch)
                 if res.returncode:
                     sys.exit("simulator failed:\n" + res.stdout[-400:] + res.stderr)
-                vm, cpu, code = parse(work)
+                vm, cpu, code = parse(out)
                 checksums.add(code)
-                rows.append(dict(pattern=pattern, frames=nframes, policy=policy, refs=int(vm["Total Memory Accesses"]),
-                                 faults=int(vm["Page Faults"]), fault_rate=vm["Page Fault Rate"],
-                                 evictions=int(vm["Page Evictions"]), writebacks=int(vm["Dirty Page Writebacks"]),
-                                 tlb_hit=vm["TLB Hit Rate"], cycles=int(cpu.get("Total Cycles", 0)), cpi=cpu.get("CPI", 0)))
+                refs = vm["accesses"]
+                tlb = vm["tlbHits"] + vm["tlbMisses"]
+                rows.append(dict(pattern=pattern, frames=nframes, policy=policy, refs=refs, faults=vm["pageFaults"],
+                                 fault_rate="%.2f%%" % (100.0 * vm["pageFaults"] / refs if refs else 0),
+                                 evictions=vm["evictions"], writebacks=vm["writebacks"],
+                                 tlb_hit="%.2f%%" % (100.0 * vm["tlbHits"] / tlb if tlb else 0),
+                                 cycles=cpu["cycles"], cpi=cpu["cpi"]))
         if len(checksums) != 1:
             sys.exit("BUG: %s produced different results under different policies: %s" % (pattern, checksums))
 
@@ -140,7 +130,7 @@ def main():
             print(",".join(str(r[c]) for c in cols))
     else:
         print("%d-page array (%d B pages), %d accesses, %d-entry TLB, %s model; all runs gave identical results\n"
-              % (args.pages, args.page_size, args.accesses, args.tlb, "non-pipelined" if args.no_pipeline else "pipelined"))
+              % (args.pages, args.page_size, args.accesses, args.tlb, "single-cycle" if args.no_pipeline else "pipelined"))
         print("%-8s %-7s %-7s %-8s %-11s %-10s %-11s %-9s %-10s %s" % ("pattern", "frames", "policy", "faults", "fault rate",
                                                                         "evictions", "writebacks", "TLB hit", "cycles", "CPI"))
         last = None
@@ -154,7 +144,7 @@ def main():
     if args.markdown:
         with open(args.markdown, "w") as f:
             f.write("# Page replacement benchmark\n\n%d-page array, %d-byte pages, %d accesses, %d-entry TLB, %s model.\n\n"
-                    % (args.pages, args.page_size, args.accesses, args.tlb, "non-pipelined" if args.no_pipeline else "pipelined"))
+                    % (args.pages, args.page_size, args.accesses, args.tlb, "single-cycle" if args.no_pipeline else "pipelined"))
             f.write("| " + " | ".join(cols) + " |\n|" + "---|" * len(cols) + "\n")
             for r in rows:
                 f.write("| " + " | ".join(str(r[c]) for c in cols) + " |\n")
