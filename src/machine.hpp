@@ -45,9 +45,14 @@ struct MachineConfig {
 struct Stats {
     uint64_t cycles = 0;
     uint64_t instructions = 0;          // retired, i.e. on the correct path and completed
-    uint64_t alu = 0, loads = 0, stores = 0, branches = 0, jumps = 0, system = 0;
+    uint64_t alu = 0, mulDiv = 0, loads = 0, stores = 0, branches = 0, jumps = 0, system = 0;   // alu excludes RV32M
     uint64_t dataHazards = 0;           // times the pipeline stalled for a data dependency
-    uint64_t dataStallCycles = 0;
+    uint64_t dataStallCycles = 0;       // = loadUseStalls + rawStalls
+    uint64_t loadUseStalls = 0;         // with forwarding: waiting for a load's value
+    uint64_t rawStalls = 0;             // without forwarding: waiting for a producer to write back
+    uint64_t forwardExMem = 0;          // EX/MEM -> EX
+    uint64_t forwardMemWbEx = 0;        // MEM/WB -> EX
+    uint64_t forwardMemWbMem = 0;       // MEM/WB -> MEM (store data)
     uint64_t mispredictions = 0;        // branches / jumps whose next pc was predicted wrongly
     uint64_t controlStallCycles = 0;    // cycles lost to those (2 per misprediction)
     uint64_t branchesTaken = 0;
@@ -76,6 +81,7 @@ struct Slot {
     ExecResult ex;
     uint32_t result = 0;               // value written to rd
     bool mispredicted = false;
+    bool btbHit = false;               // the predictor held an entry for this pc at fetch
 };
 
 enum class Stage { IF, ID, EX, MEM, WB };
@@ -87,13 +93,47 @@ struct Forward {
     uint32_t value;
 };
 
+enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint };
+const char *eventKindName(EventKind k);
+
+// A kernel event, for the event log.
+struct Event {
+    uint64_t cycle = 0;
+    int pid = 0;
+    EventKind kind = EventKind::Syscall;
+    std::string text;
+    bool hasAddr = false;
+    uint32_t addr = 0;                 // faulting / evicted / allocated address, when there is one
+};
+
+// The data memory access completed in a cycle (at most one: the instruction in MEM).
+struct MemAccess {
+    bool valid = false;
+    bool write = false;
+    uint32_t addr = 0;
+    unsigned size = 0;
+    uint32_t value = 0;                // loaded (before extension) or stored value
+};
+
+// The branch predictor update made by the branch or jump in EX.
+struct PredictorEvent {
+    bool valid = false;
+    unsigned index = 0;                // BTB entry
+    uint32_t pc = 0;
+    bool hit = false;                  // the BTB held an entry for this pc when it was fetched
+    bool taken = false;
+    bool mispredicted = false;
+};
+
 // What happened in the last step, for visualisation.
 struct CycleInfo {
     Slot stage[5];                     // contents of IF, ID, EX, MEM, WB during the cycle
     bool stalled = false;              // ID held back by a data hazard
     bool flushed = false;              // a misprediction squashed IF and ID
     std::vector<Forward> forwards;
-    std::vector<std::string> events;   // kernel events (traps, exits, switches)
+    MemAccess mem;
+    PredictorEvent bp;
+    std::vector<Event> events;         // kernel events (traps, exits, switches)
     int pid = 0;
 };
 
@@ -103,6 +143,8 @@ public:
     BranchPredictor(PredictorKind kind, unsigned entries);
     uint32_t predict(uint32_t pc) const;                       // next pc
     void update(uint32_t pc, bool taken, uint32_t target);
+    unsigned indexOf(uint32_t pc) const { return (pc >> 2) % static_cast<unsigned>(table_.size()); }
+    bool holds(uint32_t pc) const;                             // an entry for exactly this pc exists
     void reset();
     const std::vector<Entry> &entries() const { return table_; }
     PredictorKind kind() const { return kind_; }
@@ -131,7 +173,7 @@ public:
     const MachineConfig &config() const { return cfg_; }
     const Stats &stats() const { return stats_; }
     const CycleInfo &lastCycle() const { return last_; }
-    const std::vector<std::string> &eventLog() const { return log_; }
+    const std::vector<Event> &eventLog() const { return log_; }
     int currentPid() const { return pid_; }
     uint32_t pc() const { return pc_; }
     std::vector<int> pids() const;
@@ -150,7 +192,7 @@ private:
     BranchPredictor bp_;
     Stats stats_;
     CycleInfo last_;
-    std::vector<std::string> log_;
+    std::vector<Event> log_;
     Status status_ = Status::Running;
 
     // CPU state of the running process
@@ -175,13 +217,14 @@ private:
 
     // ---- kernel
     void takeTrap(const Slot &s, Trap t, uint32_t addr);   // the CPU has already squashed younger work
-    void kill(const std::string &reason, int code, uint32_t atPc);
+    void kill(const std::string &reason, int code, uint32_t atPc, bool hasAddr = false, uint32_t addr = 0);
     void afterExit();
     void switchTo(int pid);
     void saveContext(uint32_t resumePc);
     void loadContext(int pid);
     bool preemptDue() const;
-    void event(const std::string &text);
+    void event(EventKind kind, const std::string &text);
+    void event(EventKind kind, const std::string &text, uint32_t addr);
 
     // ---- CPU models
     void cyclePipelined();

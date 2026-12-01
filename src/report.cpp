@@ -23,13 +23,21 @@ const char *procState(const vmm::Process &p) {
     return "?";
 }
 
+void writeEvent(Json &j, const Event &e) {
+    j.beginObject().field("cycle", e.cycle).field("pid", e.pid).field("kind", eventKindName(e.kind)).field("text", e.text);
+    if (e.hasAddr) j.field("addr", e.addr);
+    j.endObject();
+}
+
 void writeStats(Json &j, const Stats &s) {
     j.key("stats").beginObject()
         .field("cycles", s.cycles).field("instructions", s.instructions).field("cpi", s.cpi())
-        .field("alu", s.alu).field("loads", s.loads).field("stores", s.stores)
+        .field("alu", s.alu).field("mulDiv", s.mulDiv).field("loads", s.loads).field("stores", s.stores)
         .field("branches", s.branches).field("branchesTaken", s.branchesTaken).field("jumps", s.jumps)
         .field("system", s.system)
         .field("dataHazards", s.dataHazards).field("dataStallCycles", s.dataStallCycles)
+        .field("loadUseStalls", s.loadUseStalls).field("rawStalls", s.rawStalls)
+        .field("forwardExMem", s.forwardExMem).field("forwardMemWbEx", s.forwardMemWbEx).field("forwardMemWbMem", s.forwardMemWbMem)
         .field("mispredictions", s.mispredictions).field("controlStallCycles", s.controlStallCycles)
         .field("vmStallCycles", s.vmStallCycles).field("traps", s.traps).field("contextSwitches", s.contextSwitches)
         .endObject();
@@ -110,7 +118,7 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     }
     if (includeEvents) {
         j.key("events").beginArray();
-        for (const std::string &e : m.eventLog()) j.value(e);
+        for (const Event &e : m.eventLog()) writeEvent(j, e);
         j.endArray();
     }
     j.endObject();
@@ -133,8 +141,14 @@ std::string cycleJson(const Machine &m) {
         j.beginObject().field("to", stageName(f.to)).field("reg", static_cast<int>(f.reg)).field("from", stageName(f.from))
             .field("value", f.value).endObject();
     j.endArray();
+    if (ci.mem.valid)
+        j.key("mem").beginObject().field("write", ci.mem.write).field("addr", ci.mem.addr)
+            .field("size", ci.mem.size).field("value", ci.mem.value).endObject();
+    if (ci.bp.valid)
+        j.key("bp").beginObject().field("index", ci.bp.index).field("pc", ci.bp.pc).field("hit", ci.bp.hit)
+            .field("taken", ci.bp.taken).field("mispredicted", ci.bp.mispredicted).endObject();
     j.key("events").beginArray();
-    for (const std::string &e : ci.events) j.value(e);
+    for (const Event &e : ci.events) writeEvent(j, e);
     j.endArray();
     j.endObject();
     return j.str();
@@ -174,14 +188,15 @@ std::string predictorJson(const Machine &m) {
 std::string vmDetailJson(const Machine &m) {
     const vmm::VMM &vm = m.vm();
     Json j;
-    j.beginObject().field("pageSize", vm.pageSize());
+    j.beginObject().field("pageSize", vm.pageSize()).field("policy", vmm::policyName(vm.config().policy))
+        .field("clockHand", vm.clockHand());
     j.key("frames").beginArray();
     for (const vmm::Frame &f : vm.frames()) {
         j.beginObject().field("allocated", f.allocated);
         if (f.allocated) {
             const vmm::Process &p = vm.process(f.pid);
             auto it = p.pt.find(f.vpn);
-            j.field("pid", f.pid).field("vpn", f.vpn);
+            j.field("pid", f.pid).field("vpn", f.vpn).field("loadSeq", f.loadSeq).field("lastUse", f.lastUse);
             if (it != p.pt.end()) j.field("dirty", it->second.dirty).field("referenced", it->second.referenced);
         }
         j.endObject();
@@ -190,7 +205,7 @@ std::string vmDetailJson(const Machine &m) {
     j.key("tlb").beginArray();
     for (const vmm::TlbEntry &e : vm.tlb()) {
         j.beginObject().field("valid", e.valid);
-        if (e.valid) j.field("pid", e.pid).field("vpn", e.vpn).field("frame", e.frame);
+        if (e.valid) j.field("pid", e.pid).field("vpn", e.vpn).field("frame", e.frame).field("stamp", e.stamp).field("loadSeq", e.loadSeq);
         j.endObject();
     }
     j.endArray();
@@ -198,13 +213,15 @@ std::string vmDetailJson(const Machine &m) {
     for (int pid : vm.pids()) {
         const vmm::Process &p = vm.process(pid);
         const std::map<uint32_t, vmm::PTE> &table = p.state == vmm::PROC_TERMINATED ? p.finalPt : p.pt;
-        j.beginObject().field("pid", pid).field("heapBreak", p.heapBreak).key("regions").beginArray();
+        j.beginObject().field("pid", pid).field("name", p.name).field("heapStart", p.heapStart).field("heapBreak", p.heapBreak)
+            .key("regions").beginArray();
         for (const vmm::Region &r : p.regions)
             j.beginObject().field("name", r.name).field("start", r.start).field("end", r.end)
                 .field("read", r.read).field("write", r.write).field("exec", r.exec).endObject();
         j.endArray().key("pages").beginArray();
         for (const auto &e : table)
             j.beginObject().field("vpn", e.first).field("present", e.second.present).field("frame", e.second.frame)
+                .field("read", e.second.read).field("write", e.second.write).field("exec", e.second.exec)
                 .field("dirty", e.second.dirty).field("referenced", e.second.referenced).endObject();
         j.endArray().endObject();
     }

@@ -17,13 +17,27 @@ cmake -S . -B build -G Ninja        # or omit -G Ninja to use the default genera
 cmake --build build
 ```
 
-On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`). MinGW builds link the C++ runtime statically, so the programs run regardless of which runtime DLLs are on `PATH`.
+On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`). MinGW builds link the C++ runtime statically, so the programs run regardless of which runtime DLLs are on `PATH`. If you build from **Git Bash**, put MSYS2 first on `PATH` (`export PATH=/c/msys64/ucrt64/bin:$PATH`): Git Bash lists its own `mingw64/bin` early, and its DLLs make GCC fail without an error message. PowerShell and the Command Prompt are not affected.
 
 ## Web app
 
-The web app has an editor with live error checking, Step / Animate / Run controls, and a view of the five pipeline stages with stalls, flushes and forwarding. It also shows a pipeline diagram, the registers, memory, statistics, the branch predictor and virtual memory (frames, TLB, page tables). You can choose every setting the command-line simulator offers.
+The web app is a single-page workbench:
 
-Building it needs the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) and Node.js 20.19+:
+- **Editor:** live error checking, and markers showing which pipeline stage each line's instruction is in.
+- **Controls:** Step, Step 10, Animate (adjustable speed), Run, Pause and Reset.
+- **Pipeline:** the five stages with stalls, squashed instructions, forwarding paths and memory accesses, and a pipeline diagram over recent cycles.
+- **Registers.**
+- **Inspector tabs:**
+  - *Memory:* code, data, heap and stack views, word or byte cells, hex / dec / ASCII, the word read or written this cycle highlighted, PC, SP and heap-break markers.
+  - *Statistics:* CPI, IPC, instruction mix, hazards and forwarding counts.
+  - *Predictor:* the BTB with 2-bit states, accuracy, and this cycle's hit or misprediction.
+  - *Virtual memory:* physical frames with replacement metadata, the TLB, and page tables.
+  - *Events:* a filterable kernel event log with JSON export.
+  - *Settings:* every command-line option, applied with an explicit Apply & reset.
+
+Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory and forwarding, teal write-back, red flushes, faults and kills.
+
+It is built with React, TypeScript, Tailwind CSS, Radix UI and CodeMirror. Building it needs the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) and Node.js 20.19+:
 
 ```bash
 cd web

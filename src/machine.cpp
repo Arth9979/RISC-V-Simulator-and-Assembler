@@ -34,6 +34,31 @@ const char *trapName(Trap t) {
     return "?";
 }
 
+const char *eventKindName(EventKind k) {
+    switch (k) {
+        case EventKind::PageFault: return "page-fault";
+        case EventKind::Eviction: return "eviction";
+        case EventKind::Syscall: return "syscall";
+        case EventKind::ContextSwitch: return "context-switch";
+        case EventKind::Kill: return "kill";
+        case EventKind::Exit: return "exit";
+        case EventKind::Breakpoint: return "breakpoint";
+    }
+    return "?";
+}
+
+static std::string syscallName(uint32_t a7) {
+    switch (a7) {
+        case 1: return "print_int";
+        case 4: return "print_string";
+        case 9: return "sbrk";
+        case 10: return "exit";
+        case 11: return "print_char";
+        case 17: case 93: return "exit";
+    }
+    return "ecall " + std::to_string(a7);
+}
+
 const char *statusName(Status s) {
     switch (s) {
         case Status::Running: return "running";
@@ -73,6 +98,12 @@ void BranchPredictor::update(uint32_t pc, bool taken, uint32_t target) {
         e.counter = taken ? 1 : 0;
     }
     if (taken) e.target = target;
+}
+
+bool BranchPredictor::holds(uint32_t pc) const {
+    if (kind_ == PredictorKind::Static) return false;
+    const Entry &e = table_[indexOf(pc)];
+    return e.valid && e.pc == pc;
 }
 
 void BranchPredictor::reset() {
@@ -181,10 +212,24 @@ Status Machine::run(uint64_t maxSteps) {
     return status_;
 }
 
-void Machine::event(const std::string &text) {
-    last_.events.push_back(text);
-    if (log_.size() < kLogLimit)
-        log_.push_back("[cycle " + std::to_string(stats_.cycles) + "] pid " + std::to_string(pid_) + ": " + text);
+void Machine::event(EventKind kind, const std::string &text) {
+    Event e;
+    e.cycle = stats_.cycles;
+    e.pid = pid_;
+    e.kind = kind;
+    e.text = text;
+    last_.events.push_back(e);
+    if (log_.size() < kLogLimit) log_.push_back(e);
+}
+
+void Machine::event(EventKind kind, const std::string &text, uint32_t addr) {
+    event(kind, text);
+    last_.events.back().hasAddr = true;
+    last_.events.back().addr = addr;
+    if (!log_.empty() && log_.size() <= kLogLimit && log_.back().text == text) {
+        log_.back().hasAddr = true;
+        log_.back().addr = addr;
+    }
 }
 
 // Is the page usable? In ideal-memory mode a missing page is brought in on the spot, at no cost.
@@ -211,7 +256,10 @@ Slot Machine::fetchSlot(uint32_t pc) {
     if (s.in.op == Op::Illegal) s.trap = Trap::Illegal;
     else if (s.in.op == Op::Ecall) s.trap = Trap::Ecall;
     else if (s.in.op == Op::Ebreak) s.trap = Trap::Ebreak;
-    else s.predicted = bp_.predict(pc);
+    else {
+        s.predicted = bp_.predict(pc);
+        s.btbHit = bp_.holds(pc);
+    }
     return s;
 }
 
@@ -231,8 +279,15 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
     uint32_t cycles = vm_->commit(pid_, s.pc, vmm::ACC_FETCH);
     if (size) {
         cycles += vm_->commit(pid_, s.ex.addr, acc);
-        if (isLoad) s.result = extendLoad(s.in.op, vm_->load(pid_, s.ex.addr, size));
+        uint32_t raw = isLoad ? vm_->load(pid_, s.ex.addr, size) : storeData;
+        if (isLoad) s.result = extendLoad(s.in.op, raw);
         else vm_->store(pid_, s.ex.addr, size, storeData);
+        MemAccess &m = last_.mem;
+        m.valid = true;
+        m.write = !isLoad;
+        m.addr = s.ex.addr;
+        m.size = size;
+        m.value = size == 4 ? raw : raw & ((1u << (8 * size)) - 1);
     }
     pendingStall_ += cycles;
     return Trap::None;
@@ -241,7 +296,10 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
 void Machine::retire(const Slot &s) {
     stats_.instructions++;
     switch (kindOf(s.in.op)) {
-        case Kind::Alu: stats_.alu++; break;
+        case Kind::Alu:
+            if (s.in.op >= Op::Mul && s.in.op <= Op::Remu) stats_.mulDiv++;
+            else stats_.alu++;
+            break;
         case Kind::Load: stats_.loads++; break;
         case Kind::Store: stats_.stores++; break;
         case Kind::Branch: stats_.branches++; if (s.ex.taken) stats_.branchesTaken++; break;
@@ -283,7 +341,7 @@ void Machine::switchTo(int next) {
     vm_->noteContextSwitch(prev, next);
     vm_->contextSwitchTlb();
     stats_.contextSwitches++;
-    event("context switch to pid " + std::to_string(next));
+    event(EventKind::ContextSwitch, "context switch from pid " + std::to_string(prev) + " to pid " + std::to_string(next));
 }
 
 static int nextReady(const vmm::VMM &vm, int cur) {
@@ -302,10 +360,12 @@ void Machine::afterExit() {
 
 bool Machine::preemptDue() const { return slice_ >= cfg_.vm.quantum && vm_->liveProcesses() > 1; }
 
-void Machine::kill(const std::string &reason, int code, uint32_t atPc) {
+void Machine::kill(const std::string &reason, int code, uint32_t atPc, bool hasAddr, uint32_t addr) {
     saveContext(atPc);
     vm_->terminate(pid_, reason + " at pc " + hex(atPc), code);
-    event("killed: " + reason + " at pc " + hex(atPc) + " (exit code " + std::to_string(code) + ")");
+    std::string text = "killed: " + reason + " at pc " + hex(atPc) + " (exit code " + std::to_string(code) + ")";
+    if (hasAddr) event(EventKind::Kill, text, addr);
+    else event(EventKind::Kill, text);
     afterExit();
 }
 
@@ -316,7 +376,7 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
         case Trap::EndOfProgram:
             saveContext(s.pc);
             vm_->terminate(pid_, "exit", 0);
-            event("finished (end of program)");
+            event(EventKind::Exit, "finished (end of program), exit code 0");
             afterExit();
             break;
         case Trap::Ecall: {
@@ -327,12 +387,18 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
             pendingStall_ += cycles;
             if (act == vmm::SYS_EXIT) {
                 const vmm::Process &p = vm_->process(pid_);
-                event("ecall " + std::to_string(a7) + ": " + p.termReason + " (exit code " + std::to_string(p.exitCode) + ")");
+                if (p.termReason == "exit")
+                    event(EventKind::Exit, syscallName(a7) + ": exit code " + std::to_string(p.exitCode));
+                else
+                    event(EventKind::Kill, "killed: " + p.termReason + " (exit code " + std::to_string(p.exitCode) + ")");
                 afterExit();
             } else {
                 writeReg(10, ret);
                 pc_ = s.pc + 4;
-                if (a7 == 9) event("sbrk(" + std::to_string(static_cast<int32_t>(a0)) + ") = " + hex(ret));
+                if (a7 == 9) event(EventKind::Syscall, "sbrk(" + std::to_string(static_cast<int32_t>(a0)) + ") = " + hex(ret), ret);
+                else if (a7 == 1) event(EventKind::Syscall, "print_int(" + std::to_string(static_cast<int32_t>(a0)) + ")");
+                else if (a7 == 4) event(EventKind::Syscall, "print_string(" + hex(a0) + ")", a0);
+                else event(EventKind::Syscall, syscallName(a7) + "(" + std::to_string(a0) + ")");
             }
             break;
         }
@@ -340,7 +406,7 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
             retire(s);
             pc_ = s.pc + 4;
             status_ = Status::Breakpoint;
-            event("breakpoint at pc " + hex(s.pc));
+            event(EventKind::Breakpoint, "breakpoint at pc " + hex(s.pc));
             break;
         case Trap::FetchFault:
         case Trap::LoadFault:
@@ -350,20 +416,23 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
             // A data fault must never evict the code page of the instruction being restarted.
             vmm::FaultResult r = vm_->handleFault(pid_, addr, acc, acc == vmm::ACC_FETCH ? -1 : pid_, vm_->vpnOf(s.pc));
             if (r.fatal) {
-                kill(std::string("fatal ") + vmm::faultName(r.kind) + " (" + vmm::accessName(acc) + " " + hex(addr) + ")", -11, s.pc);
+                kill(std::string("fatal ") + vmm::faultName(r.kind) + " (" + vmm::accessName(acc) + " " + hex(addr) + ")", -11, s.pc,
+                     true, addr);
             } else {
                 pendingStall_ += r.cycles;
                 pc_ = s.pc;
-                std::string msg = std::string(trapName(t)) + " at " + hex(addr) + ", serviced in " + std::to_string(r.cycles) + " cycles";
+                const uint32_t ps = vm_->pageSize();
                 if (r.evictedPid >= 0)
-                    msg += ", evicted pid " + std::to_string(r.evictedPid) + " page " + hex(r.evictedVpn) + (r.evictedDirty ? " (dirty)" : "");
-                event(msg);
+                    event(EventKind::Eviction, "evicted page " + hex(r.evictedVpn * ps) + (vm_->pids().size() > 1 ? " of pid " + std::to_string(r.evictedPid) : "") +
+                          " from frame " + std::to_string(r.frame) + (r.evictedDirty ? " (dirty: written back)" : " (clean)"), r.evictedVpn * ps);
+                event(EventKind::PageFault, std::string(vmm::accessName(acc)) + " fault at " + hex(addr) + ": page " + hex(addr & ~(ps - 1)) +
+                      " loaded into frame " + std::to_string(r.frame) + ", " + std::to_string(r.cycles) + " cycles", addr);
             }
             break;
         }
         case Trap::LoadMisaligned:
         case Trap::StoreMisaligned:
-            kill(std::string(trapName(t)) + " (" + hex(s.ex.addr) + ")", -7, s.pc);
+            kill(std::string(trapName(t)) + " (" + hex(s.ex.addr) + ")", -7, s.pc, true, s.ex.addr);
             break;
         case Trap::MisalignedFetch:
             kill(trapName(t), -7, s.pc);
@@ -395,7 +464,7 @@ void Machine::stepSingleCycle() {
     if (preemptDue()) {
         saveContext(pc_);
         int next = nextReady(*vm_, pid_);
-        if (next >= 0) { event("time slice over"); switchTo(next); }
+        if (next >= 0) { switchTo(next); }
         else slice_ = 0;
     }
 }
@@ -435,7 +504,7 @@ void Machine::cyclePipelined() {
             squashPipeline();
             saveContext(resume);
             int next = nextReady(*vm_, pid_);
-            if (next >= 0) { event("time slice over"); switchTo(next); }
+            if (next >= 0) { switchTo(next); }
             else { slice_ = 0; pc_ = resume; }
             return;
         }
@@ -452,6 +521,7 @@ void Machine::cyclePipelined() {
                 wb.in.rd == m.in.rs2) {
                 data = wb.result;
                 ci.forwards.push_back({Stage::MEM, m.in.rs2, Stage::WB, data});
+                stats_.forwardMemWbMem++;
             }
             m.b = data;
             t = memoryAccess(m, data);
@@ -477,12 +547,14 @@ void Machine::cyclePipelined() {
                         if (kindOf(mem.in.op) != Kind::Load) {   // a load's value is not ready yet (only store data
                             v = mem.result;                       // can wait for it; see the MEM stage)
                             ci.forwards.push_back({Stage::EX, r, Stage::MEM, v});
+                            stats_.forwardExMem++;
                         }
                         return;
                     }
                     if (wb.valid && writesRd(wb.in.op) && wb.in.rd == r) {
                         v = wb.result;
                         ci.forwards.push_back({Stage::EX, r, Stage::WB, v});
+                        stats_.forwardMemWbEx++;
                     }
                 };
                 if (readsRs1(ex.in.op)) forward(ex.in.rs1, ex.a);
@@ -491,9 +563,20 @@ void Machine::cyclePipelined() {
             ex.ex = execute(ex.in, ex.pc, ex.a, ex.b);
             ex.result = ex.ex.value;
             Kind k = kindOf(ex.in.op);
-            if (k == Kind::Branch || k == Kind::Jump) bp_.update(ex.pc, ex.ex.taken, ex.ex.nextPc);
-            if (ex.ex.nextPc != ex.predicted) {
-                ex.mispredicted = true;
+            if (ex.ex.nextPc != ex.predicted) ex.mispredicted = true;
+            if (k == Kind::Branch || k == Kind::Jump) {
+                if (bp_.kind() != PredictorKind::Static) {
+                    PredictorEvent &pe = ci.bp;
+                    pe.valid = true;
+                    pe.index = bp_.indexOf(ex.pc);
+                    pe.pc = ex.pc;
+                    pe.hit = ex.btbHit;
+                    pe.taken = ex.ex.taken;
+                    pe.mispredicted = ex.mispredicted;
+                }
+                bp_.update(ex.pc, ex.ex.taken, ex.ex.nextPc);
+            }
+            if (ex.mispredicted) {
                 redirect = true;
                 pc_ = ex.ex.nextPc;
                 fetchBlocked_ = false;
@@ -522,6 +605,8 @@ void Machine::cyclePipelined() {
             if (stall) {
                 stats_.dataHazards++;
                 stats_.dataStallCycles++;
+                if (cfg_.forwarding) stats_.loadUseStalls++;
+                else stats_.rawStalls++;
                 ci.stalled = true;
                 nIfid = id;
             } else {

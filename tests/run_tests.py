@@ -156,20 +156,33 @@ def run(cmd, cwd=None, timeout=120):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
+def compiler_env():
+    """Environment for the build. Put the compiler's own directory first on PATH: on Windows, Git Bash
+    lists Git's mingw64\\bin early, and its DLLs make MSYS2's GCC fail silently."""
+    env = dict(os.environ)
+    cxx = shutil.which("c++") or shutil.which("g++")
+    if cxx:
+        env["PATH"] = os.path.dirname(cxx) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def build(builddir):
     """Build rvasm, rvsim and vmsim into `builddir` (CMake if available, else plain g++)."""
+    env = compiler_env()
     if shutil.which("cmake"):
         gen = ["-G", "Ninja"] if shutil.which("ninja") else []
-        r = run(["cmake", "-S", ROOT, "-B", builddir, "-DCMAKE_BUILD_TYPE=Release"] + gen, timeout=300)
+        r = subprocess.run(["cmake", "-S", ROOT, "-B", builddir, "-DCMAKE_BUILD_TYPE=Release"] + gen,
+                           capture_output=True, text=True, timeout=300, env=env)
         if r.returncode == 0:
-            r = run(["cmake", "--build", builddir], timeout=600)
+            r = subprocess.run(["cmake", "--build", builddir], capture_output=True, text=True, timeout=600, env=env)
         if r.returncode != 0:
             sys.exit("build failed:\n" + r.stdout + r.stderr)
     else:
         src = os.path.join(ROOT, "src")
         core = [os.path.join(src, f) for f in ("isa.cpp", "program.cpp", "assembler.cpp", "vmm.cpp", "machine.cpp", "report.cpp")]
         for exe, main in (("rvasm", "cli/rvasm.cpp"), ("rvsim", "cli/rvsim.cpp"), ("vmsim", "tools/vmsim.cpp")):
-            r = run(["g++", "-std=c++17", "-O2", "-o", os.path.join(builddir, exe + EXE), os.path.join(src, main)] + core, timeout=600)
+            r = subprocess.run(["g++", "-std=c++17", "-O2"] + (["-static"] if os.name == "nt" else []) + ["-o", os.path.join(builddir, exe + EXE), os.path.join(src, main)] + core,
+                               capture_output=True, text=True, timeout=600, env=env)
             if r.returncode != 0:
                 sys.exit("build of %s failed:\n%s" % (exe, r.stderr))
     tools = tuple(os.path.join(builddir, t + EXE) for t in ("rvasm", "rvsim", "vmsim"))
@@ -347,7 +360,7 @@ def check_program(sim, program, test, regs_want, mem_want, scratch, report, sele
         if proc.get("reason") != "exit":
             errors.append("process ended with %r" % proc.get("reason"))
         st = state["stats"]
-        parts = sum(st[k] for k in ("alu", "loads", "stores", "branches", "jumps", "system"))
+        parts = sum(st[k] for k in ("alu", "mulDiv", "loads", "stores", "branches", "jumps", "system"))
         if parts != st["instructions"]:
             errors.append("instruction classes add up to %d, not %d" % (parts, st["instructions"]))
         report.check(name, errors)
@@ -379,20 +392,25 @@ TIMING = {
     "straight-line": (".text\naddi x1, x0, 1\naddi x2, x0, 2\naddi x3, x0, 3\n", [],
                       {"cycles": 7, "dataStallCycles": 0, "mispredictions": 0}),
     "load-use stalls once": (DATA + "lui x1, 0x10000\nlw x5, 0(x1)\nadd x6, x5, x5\n", [],
-                             {"cycles": 8, "dataStallCycles": 1}),
+                             {"cycles": 8, "dataStallCycles": 1, "loadUseStalls": 1, "rawStalls": 0}),
     # immediate bits that happen to equal a load's rd must not be mistaken for a register operand
     "no false load-use stall": (DATA + "lui x1, 0x10000\nlw x5, 0(x1)\naddi x6, x7, 5\nlui x8, 5\n", [],
                                 {"dataStallCycles": 0}),
     "store data from a load needs no stall": (DATA + "lui x1, 0x10000\nlw x5, 0(x1)\nsw x5, 4(x1)\n", [],
                                               {"dataStallCycles": 0}),
     "no forwarding: distance 1 stalls 2": (".text\naddi x1, x0, 1\nadd x2, x1, x1\n", ["--no-forwarding"],
-                                           {"cycles": 8, "dataStallCycles": 2}),
+                                           {"cycles": 8, "dataStallCycles": 2, "rawStalls": 2, "loadUseStalls": 0}),
     "no forwarding: distance 2 stalls 1": (".text\naddi x1, x0, 1\nnop\nadd x2, x1, x1\n", ["--no-forwarding"],
                                            {"cycles": 8, "dataStallCycles": 1}),
     "no forwarding: lui does not read rs1": (".text\naddi x1, x0, 1\nlui x2, 0x8\n", ["--no-forwarding"],
                                              {"dataStallCycles": 0}),
     "mispredicted jump costs 2": (".text\nj next\nnop\nnext: addi x1, x0, 1\n", [],
                                   {"cycles": 8, "mispredictions": 1, "controlStallCycles": 2}),
+    # EX/MEM -> EX: x1 into add x2 and x4 into lw; MEM/WB -> EX: x1 into add x3 and x4 into sw; MEM/WB -> MEM: x5 into sw
+    "forwarding paths are counted": (DATA + "addi x1, x0, 1\nadd x2, x1, x0\nadd x3, x1, x0\nlui x4, 0x10000\nlw x5, 0(x4)\nsw x5, 4(x4)\n",
+                                     [], {"forwardExMem": 2, "forwardMemWbEx": 2, "forwardMemWbMem": 1}),
+    "RV32M is its own instruction class": (".text\naddi x1, x0, 6\nmul x2, x1, x1\ndiv x3, x2, x1\nremu x4, x2, x1\n", [],
+                                           {"mulDiv": 3, "alu": 1}),
     "single-cycle CPI is 1": (".text\naddi x1, x0, 1\naddi x2, x0, 2\n", ["--single-cycle"], {"cycles": 3, "instructions": 2}),
 }
 
@@ -448,6 +466,30 @@ def test_behaviour(sim, scratch, report, selected):
         state, r = simulate(sim, [prog(".text\naddi s0, zero, 1\nebreak\naddi s0, zero, 2\n")], [], scratch)
         report.check(name, [] if state and state["status"] == "breakpoint" and state["processes"][0]["registers"][8] == 1
                      else [str(state and state["status"])])
+
+    name = "behaviour/trace reports memory accesses and predictor updates"
+    if selected(name):
+        trace = os.path.join(scratch, "trace2.jsonl")
+        src = prog(".data\nv: .word 7\n.text\nlui x1, 0x10000\nlw x2, 0(x1)\nsw x2, 4(x1)\nloop: addi x3, x3, 1\nbne x3, x2, loop\n")
+        simulate(sim, [src, "--trace", trace], [], scratch)
+        lines = [json.loads(l) for l in open(trace)]
+        mems = [(l["cycle"], l["mem"]) for l in lines if "mem" in l]
+        bps = [l["bp"] for l in lines if "bp" in l]
+        errors = []
+        if [(m["write"], m["addr"], m["value"]) for _, m in mems] != [(False, 0x10000000, 7), (True, 0x10000004, 7)]:
+            errors.append("memory accesses: %s" % mems)
+        if len(bps) != 7 or bps[0]["hit"] or not bps[0]["mispredicted"] or bps[-1]["taken"] or not bps[-1]["mispredicted"]:
+            errors.append("predictor events: %s" % bps)
+        report.check(name, errors)
+
+    name = "behaviour/events are structured"
+    if selected(name):
+        state, _ = simulate(sim, [os.path.join(VM_PROGRAMS, "heap.asm")], ["--vm", "--frames", "3", "--page-size", "64"], scratch)
+        kinds = {e["kind"] for e in state["events"]}
+        sbrk = [e for e in state["events"] if e["text"].startswith("sbrk")]
+        report.check(name, [] if {"page-fault", "eviction", "syscall", "exit"} <= kinds and sbrk and sbrk[0].get("addr") == 0x10000000
+                     and all(isinstance(e["cycle"], int) and e["pid"] == 1 for e in state["events"])
+                     else ["kinds %s, sbrk %s" % (kinds, sbrk[:1])])
 
     name = "behaviour/trace has one line per step and ends at the final cycle"
     if selected(name):

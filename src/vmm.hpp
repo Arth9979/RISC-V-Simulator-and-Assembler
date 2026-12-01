@@ -201,6 +201,7 @@ public:
     void dumpTimeline(std::ostream &os);                                     // structured event stream for the GUI (needs cfg.trace)
     const Stats &stats() const { return stats_; }
     uint32_t freeFrameCount() const { return (uint32_t)freeFrames_.size(); }
+    uint32_t clockHand() const { return clockHand_; }                       // next frame the Clock policy inspects
     const std::vector<Frame> &frames() const { return frames_; }
     const std::vector<TlbEntry> &tlb() const { return tlb_; }
     uint32_t pageSize() const { return cfg_.pageSize; }
