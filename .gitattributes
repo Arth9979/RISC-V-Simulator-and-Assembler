@@ -1,0 +1,5 @@
+# Normalise line endings: sources are always LF in the working tree on every OS.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.bin binary
