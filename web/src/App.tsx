@@ -1,35 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import * as Tabs from '@radix-ui/react-tabs'
-import { ChevronsRight, FastForward, Pause, Play, RotateCcw, StepForward } from 'lucide-react'
+import {
+  ChevronsRight, Code2, FastForward, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, RotateCcw, Settings, StepForward, Sun, Terminal,
+} from 'lucide-react'
 import { Editor } from './editor/Editor'
 import { EXAMPLES } from './examples'
 import type { Radix } from './format'
 import { SimulatorClient } from './sim/client'
 import {
-  DEFAULT_OPTIONS,
-  STAGES,
-  type Cycle,
-  type Diagnostic,
-  type Listing,
-  type Options,
-  type SimEvent,
-  type Snapshot,
-  type StageName,
-  type Status,
+  DEFAULT_OPTIONS, STAGES,
+  type Cycle, type Diagnostic, type Listing, type Options, type SimEvent, type Snapshot, type StageName, type Status,
 } from './sim/types'
-import { PipelinePanel } from './components/PipelinePanel'
-import { Registers } from './components/Registers'
-import { MemoryTab } from './inspector/MemoryTab'
-import { StatsTab } from './inspector/StatsTab'
-import { PredictorTab } from './inspector/PredictorTab'
-import { VmTab } from './inspector/VmTab'
-import { EventsTab } from './inspector/EventsTab'
-import { SettingsTab } from './inspector/SettingsTab'
-import { Button, cn, CountBadge, Panel, Pill, Segmented, Tip, TooltipProvider } from './ui/primitives'
+import { PipelineView } from './views/PipelineView'
+import { MemoryView } from './views/MemoryView'
+import { VmView } from './views/VmView'
+import { AnalyticsView } from './views/AnalyticsView'
+import { EventsView } from './views/EventsView'
+import { SettingsDrawer } from './views/SettingsDrawer'
+import { Button, cn, CountBadge, IconButton, Pill, Tip, TooltipProvider } from './ui/primitives'
 
 const STORAGE_SOURCE = 'rvsim.source'
 const STORAGE_OPTIONS = 'rvsim.options'
-const HISTORY = 40
+const STORAGE_THEME = 'rvsim.theme'
+const STORAGE_SIDEBAR = 'rvsim.sidebar'
+const HISTORY = 48
 
 function readStorage(key: string): string | null {
   try {
@@ -54,11 +47,37 @@ function storedOptions(): Options {
   }
 }
 
-type Tab = 'memory' | 'stats' | 'predictor' | 'vm' | 'events' | 'settings'
+// ---------------------------------------------------------------- pages (hash routes)
+const PAGES = ['pipeline', 'memory', 'vm', 'analytics', 'events'] as const
+type Page = (typeof PAGES)[number]
+const PAGE_TITLE: Record<Page, string> = { pipeline: 'Pipeline', memory: 'Memory', vm: 'Virtual memory', analytics: 'Analytics', events: 'Events' }
+
+function pageFromHash(): Page {
+  const p = window.location.hash.replace(/^#\/?/, '') as Page
+  return PAGES.includes(p) ? p : 'pipeline'
+}
+function usePage(): [Page, (p: Page) => void] {
+  const [page, setPage] = useState<Page>(pageFromHash)
+  useEffect(() => {
+    const on = () => setPage(pageFromHash())
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  return [page, (p: Page) => { window.location.hash = `/${p}` }]
+}
+
 type Busy = 'idle' | 'running' | 'animating'
+type SidebarState = 'code' | 'output' | 'closed'
 
 export default function App() {
   const client = useMemo(() => new SimulatorClient(), [])
+  const [page, goTo] = usePage()
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (readStorage(STORAGE_THEME) === 'light' ? 'light' : 'dark'))
+  const [sidebar, setSidebar] = useState<SidebarState>(() => {
+    const s = readStorage(STORAGE_SIDEBAR)
+    return s === 'output' || s === 'closed' ? s : 'code'
+  })
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [source, setSource] = useState(() => readStorage(STORAGE_SOURCE) ?? EXAMPLES[0]?.source ?? '.text\n')
   const [options, setOptions] = useState<Options>(storedOptions)
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
@@ -70,7 +89,6 @@ export default function App() {
   const [busy, setBusy] = useState<Busy>('idle')
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('memory')
   const [radix, setRadix] = useState<Radix>('hex')
   const [speed, setSpeed] = useState(4)
   const [version, setVersion] = useState(0)
@@ -87,6 +105,11 @@ export default function App() {
   const lastCycle = loaded && history.length ? history[history.length - 1] : null
   const pipelined = options.model === 'pipelined'
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    writeStorage(STORAGE_THEME, theme)
+  }, [theme])
+  useEffect(() => writeStorage(STORAGE_SIDEBAR, sidebar), [sidebar])
   useEffect(() => writeStorage(STORAGE_SOURCE, source), [source])
   useEffect(() => writeStorage(STORAGE_OPTIONS, JSON.stringify(options)), [options])
   useEffect(() => {
@@ -122,6 +145,7 @@ export default function App() {
       const general = r.errors.filter((e) => e.line === 0).map((e) => e.message)
       setError(general.length ? general.join('; ') : 'The program has errors. Fix the marked lines and try again.')
       setSnapshot(null)
+      if (!general.length) setSidebar('code')
       return false
     }
     loadedKey.current = k
@@ -178,16 +202,10 @@ export default function App() {
     stopAnimation.current = true
     if (busy === 'running') client.pause()
   }
-
-  const reset = () => guard(async () => {
-    await load(options, true)
-  })
-
+  const reset = () => guard(async () => { await load(options, true) })
   const applyOptions = (o: Options) => {
     setOptions(o)
-    guard(async () => {
-      await load(o, true)
-    })
+    guard(async () => { await load(o, true) })
   }
 
   const stageLines = useMemo(() => {
@@ -205,8 +223,9 @@ export default function App() {
   const fetchMemory = useCallback((addr: number, words: number) => client.memory(1, addr, words), [client])
   const proc = loaded ? snapshot?.state.processes[0] : undefined
   const vmProc = loaded ? snapshot?.vm?.processes[0] : undefined
-  const canStep = busy === 'idle' && status !== 'finished' && status !== 'cycle-limit'
   const stats = loaded ? snapshot?.state.stats : undefined
+  const canStep = busy === 'idle' && status !== 'finished' && status !== 'cycle-limit'
+  const hasOutput = !!proc?.console
 
   const statusPill = busy === 'running' ? <Pill tone="blue">Running · {progress.toLocaleString()}</Pill>
     : busy === 'animating' ? <Pill tone="blue">Animating</Pill>
@@ -214,29 +233,42 @@ export default function App() {
     : status === 'finished' ? <Pill tone="green">Finished</Pill>
     : status === 'breakpoint' ? <Pill tone="amber">Breakpoint</Pill>
     : status === 'cycle-limit' ? <Pill tone="red">Cycle limit</Pill>
-    : <Pill tone="slate">Paused</Pill>
+    : <Pill>Paused</Pill>
+
+  const badges: Record<Page, ReactNode> = {
+    pipeline: null,
+    memory: null,
+    vm: !options.virtualMemory ? <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
+      : loaded && snapshot?.state.vm?.pageFaults ? <CountBadge>{snapshot.state.vm.pageFaults.toLocaleString()}</CountBadge> : null,
+    analytics: pipelined && stats?.mispredictions ? <CountBadge>{stats.mispredictions.toLocaleString()}</CountBadge> : null,
+    events: loaded && events.length ? <CountBadge>{events.length.toLocaleString()}</CountBadge> : null,
+  }
 
   return (
     <TooltipProvider>
-      <div className="flex h-screen min-h-[640px] flex-col">
-        <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-3 py-2">
-          <div className="flex items-center gap-2">
-            <div className="num flex size-6 items-center justify-center rounded-md bg-slate-900 text-2xs font-bold text-white">RV</div>
-            <h1 className="text-[13px] font-semibold whitespace-nowrap">RISC-V Simulator</h1>
-            <span className="hidden text-xs text-slate-400 sm:inline">RV32IM</span>
+      <div className="flex h-screen min-h-[600px] flex-col">
+        {/* ---------------------------------------------------------- control bar */}
+        <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+          <div className="flex items-center gap-2 pr-1">
+            <div className="num flex size-6 items-center justify-center rounded border border-line-strong text-[10px] font-semibold text-fg">RV</div>
+            <h1 className="hidden text-[13px] font-medium whitespace-nowrap md:block">RISC-V Simulator</h1>
           </div>
-          <select className="control w-48" value="" aria-label="Open an example program"
+          <select className="control w-44" value="" aria-label="Open an example program"
                   onChange={(e) => {
                     const ex = EXAMPLES.find((x) => x.id === e.target.value)
-                    if (ex) setSource(ex.source)
+                    if (ex) {
+                      setSource(ex.source)
+                      if (sidebar === 'closed') setSidebar('code')
+                    }
                   }}>
             <option value="" disabled>Open example…</option>
             {EXAMPLES.map((ex) => <option key={ex.id} value={ex.id}>{ex.title}</option>)}
           </select>
+          <div className="h-5 w-px bg-line" aria-hidden />
           <div className="flex items-center gap-1">
             <Tip content="Assemble and restart"><Button icon={RotateCcw} onClick={reset} disabled={busy !== 'idle'}>Reset</Button></Tip>
-            <Tip content="Advance one clock cycle"><Button icon={StepForward} onClick={() => step(1)} disabled={!canStep}>Step</Button></Tip>
-            <Tip content="Advance ten cycles"><Button icon={ChevronsRight} onClick={() => step(10)} disabled={!canStep}>10</Button></Tip>
+            <Tip content="One clock cycle"><Button icon={StepForward} onClick={() => step(1)} disabled={!canStep}>Step</Button></Tip>
+            <Tip content="Ten clock cycles"><Button icon={ChevronsRight} onClick={() => step(10)} disabled={!canStep}>10</Button></Tip>
             {busy === 'idle' ? (
               <>
                 <Tip content="Step automatically at the chosen speed"><Button icon={Play} onClick={animate} disabled={!canStep}>Animate</Button></Tip>
@@ -245,124 +277,148 @@ export default function App() {
             ) : (
               <Button variant="primary" icon={Pause} onClick={pause}>Pause</Button>
             )}
-            <label className="ml-2 flex items-center gap-2 text-xs text-slate-500">
+            <label className="ml-2 hidden items-center gap-2 text-2xs text-fg-3 lg:flex" title="Animation speed">
               <input type="range" min={1} max={30} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}
-                     className="w-20 accent-slate-900" aria-label="Animation speed" />
-              <span className="num w-9">{speed}/s</span>
+                     className="w-20 accent-[var(--accent-focus)]" aria-label="Animation speed" />
+              <span className="num w-8">{speed}/s</span>
             </label>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            <div className="hidden items-center gap-1 2xl:flex">
-              <Pill>{pipelined ? '5-stage' : 'Single-cycle'}</Pill>
-              {pipelined && <Pill>{options.forwarding ? 'Forwarding' : 'No forwarding'}</Pill>}
-              {pipelined && <Pill>{options.predictor === 'static' ? 'Static BP' : options.predictor === '1bit' ? '1-bit BP' : '2-bit BP'}</Pill>}
-              <Pill tone={options.virtualMemory ? 'purple' : 'slate'}>{options.virtualMemory ? `VM · ${options.policy.toUpperCase()}` : 'Ideal memory'}</Pill>
-            </div>
             {statusPill}
-            <div className="num flex gap-3 text-xs text-slate-500">
-              <span>cycle <span className="font-semibold text-slate-900">{(stats?.cycles ?? 0).toLocaleString()}</span></span>
-              <span>CPI <span className="font-semibold text-slate-900">{stats?.instructions ? stats.cpi.toFixed(2) : '–'}</span></span>
+            <div className="num hidden gap-3 text-xs text-fg-3 sm:flex">
+              <span>cycle <span className="text-fg">{(stats?.cycles ?? 0).toLocaleString()}</span></span>
+              <span>CPI <span className="text-fg">{stats?.instructions ? stats.cpi.toFixed(2) : '–'}</span></span>
             </div>
+            <div className="h-5 w-px bg-line" aria-hidden />
+            <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+                        onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
+            <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
           </div>
         </header>
 
         {error && (
-          <div role="alert" className="flex items-center gap-2 border-b border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-800">
-            <span className="size-1.5 rounded-full bg-red-500" aria-hidden />{error}
-            <button className="ml-auto text-red-700 underline" onClick={() => setError(null)}>Dismiss</button>
+          <div role="alert" className="flex items-center gap-2 border-b border-tred/30 bg-tred-bg px-3 py-1.5 text-xs text-tred">
+            {error}
+            <button className="ml-auto underline" onClick={() => setError(null)}>Dismiss</button>
           </div>
         )}
 
-        <main className="grid min-h-0 flex-1 gap-2 p-2 max-lg:overflow-auto lg:grid-cols-[minmax(340px,5fr)_minmax(0,9fr)]">
-          <div className="flex min-h-[520px] flex-col gap-2 lg:min-h-0">
-            <Panel title="program.asm" className="flex-1"
-                   actions={diagnostics.length ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill>
-                     : !loaded && snapshot ? <Pill tone="amber">Edited · restarts on next step</Pill> : <Pill tone="green">Assembles</Pill>}
-                   bodyClassName="overflow-hidden">
-              <Editor value={source} onChange={setSource} diagnostics={diagnostics} stageLines={stageLines} />
-            </Panel>
-            <Panel title="Output" className="h-36 shrink-0"
-                   actions={proc?.state === 'terminated' && (proc.reason === 'exit'
-                     ? <Pill tone="green">exit code {proc.exitCode}</Pill>
-                     : <Pill tone="red">killed</Pill>)}>
-              <div className="px-3 py-2">
-                {proc?.console ? <pre className="num text-xs whitespace-pre-wrap text-slate-800">{proc.console}</pre>
-                  : <span className="text-xs text-slate-400">No output yet. Programs print with ecall (a7 = 1, 4 or 11).</span>}
-                {proc?.state === 'terminated' && proc.reason !== 'exit' && <p className="mt-1 text-xs text-red-700">{proc.reason}</p>}
+        <div className="flex min-h-0 flex-1">
+          {/* ---------------------------------------------------------- program sidebar */}
+          {sidebar === 'closed' ? (
+            <nav className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2" aria-label="Program">
+              <IconButton icon={PanelLeftOpen} label="Show program" onClick={() => setSidebar('code')} />
+              <IconButton icon={Code2} label="Code" onClick={() => setSidebar('code')} />
+              <div className="relative">
+                <IconButton icon={Terminal} label="Output" onClick={() => setSidebar('output')} />
+                {hasOutput && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-focus" aria-hidden />}
               </div>
-            </Panel>
-          </div>
+            </nav>
+          ) : (
+            <aside className="flex w-[clamp(320px,32vw,540px)] shrink-0 flex-col border-r border-line bg-surface" aria-label="Program">
+              <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
+                <SideTab active={sidebar === 'code'} onClick={() => setSidebar('code')} icon={Code2}>program.asm</SideTab>
+                <SideTab active={sidebar === 'output'} onClick={() => setSidebar('output')} icon={Terminal}>
+                  Output{hasOutput && <span className="size-1.5 rounded-full bg-focus" aria-hidden />}
+                </SideTab>
+                <div className="ml-auto flex items-center gap-1">
+                  {sidebar === 'code' && (diagnostics.length
+                    ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill>
+                    : !loaded && snapshot ? <Pill tone="amber">edited · restarts on next step</Pill> : null)}
+                  <IconButton icon={PanelLeftClose} label="Hide program" onClick={() => setSidebar('closed')} />
+                </div>
+              </div>
+              <div className={cn('min-h-0 flex-1', sidebar !== 'code' && 'hidden')}>
+                <Editor value={source} onChange={setSource} diagnostics={diagnostics} stageLines={stageLines} />
+              </div>
+              {sidebar === 'output' && <Output proc={proc} />}
+            </aside>
+          )}
 
-          <div className="grid min-h-0 gap-2 lg:grid-rows-[minmax(0,1fr)_minmax(0,1.15fr)]">
-            <div className="grid min-h-0 gap-2 xl:grid-cols-[minmax(0,1fr)_300px]">
-              <Panel title={pipelined ? 'Pipeline' : 'CPU'} className="min-h-[300px] xl:min-h-0"
-                     actions={lastCycle && <span className="num text-2xs text-slate-500">cycle {lastCycle.cycle.toLocaleString()}</span>}>
-                <PipelinePanel cycle={lastCycle} history={history} singleCycle={!pipelined} />
-              </Panel>
-              <Panel title="Registers" className="max-xl:max-h-80"
-                     actions={<Segmented label="Register format" value={radix} onChange={setRadix}
-                                         options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} />}>
-                {proc ? <Registers registers={proc.registers} pc={proc.pc} radix={radix} cycle={stats?.cycles ?? 0} />
-                  : <p className="p-3 text-xs text-slate-400">Registers appear once the program starts.</p>}
-              </Panel>
-            </div>
-
-            <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)}
-                       className="flex min-h-[420px] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:min-h-0">
-              <Tabs.List aria-label="Inspector" className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50 px-2 scroll-thin">
-                {([
-                  ['memory', 'Memory', null],
-                  ['stats', 'Statistics', null],
-                  ['predictor', 'Predictor', pipelined && stats && stats.mispredictions ? <CountBadge tone="red">{stats.mispredictions}</CountBadge> : null],
-                  ['vm', 'Virtual memory', options.virtualMemory
-                    ? (stats && snapshot?.state.vm?.pageFaults ? <CountBadge tone="red">{snapshot.state.vm.pageFaults}</CountBadge> : null)
-                    : <span className="rounded bg-slate-200 px-1 text-[10px] font-semibold text-slate-500">OFF</span>],
-                  ['events', 'Events', loaded && events.length ? <CountBadge>{events.length.toLocaleString()}</CountBadge> : null],
-                  ['settings', 'Settings', null],
-                ] as [Tab, string, ReactNode][]).map(([id, label, badge]) => (
-                  <Tabs.Trigger key={id} value={id}
-                    className={cn('-mb-px flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-xs font-medium text-slate-500 hover:text-slate-900',
-                      'data-[state=active]:border-slate-900 data-[state=active]:text-slate-900')}>
-                    {label}{badge}
-                  </Tabs.Trigger>
-                ))}
-              </Tabs.List>
-              <div className="min-h-0 flex-1">
-                <Tabs.Content value="memory" className="h-full">
+          {/* ---------------------------------------------------------- workspace */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <nav className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto border-b border-line bg-surface px-2 scroll-thin" aria-label="Views">
+              {PAGES.map((p) => (
+                <a key={p} href={`#/${p}`} aria-current={page === p ? 'page' : undefined}
+                   className={cn('-mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13px] transition-colors',
+                     page === p ? 'border-focus text-fg' : 'border-transparent text-fg-2 hover:text-fg')}>
+                  {PAGE_TITLE[p]}{badges[p]}
+                </a>
+              ))}
+              <div className="ml-auto hidden items-center gap-1 self-center pr-1 xl:flex">
+                <ConfigChip>{pipelined ? '5-stage' : 'single-cycle'}</ConfigChip>
+                {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
+                {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}</ConfigChip>}
+                <ConfigChip>{options.virtualMemory ? `VM ${options.frames}×${options.pageSize} B ${options.policy.toUpperCase()}` : 'ideal memory'}</ConfigChip>
+              </div>
+            </nav>
+            <main className="min-h-0 flex-1 overflow-auto p-2 scroll-thin">
+              {page === 'pipeline' && (
+                <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} proc={proc} radix={radix} onRadix={setRadix} />
+              )}
+              {page === 'memory' && (
+                <div className="h-full overflow-hidden rounded-md border border-line bg-surface">
                   {proc && vmProc ? (
-                    <MemoryTab fetch={fetchMemory} regions={vmProc.regions} symbols={listing?.symbols ?? {}} pc={proc.pc}
-                               sp={proc.registers[2]} brk={vmProc.heapBreak > vmProc.heapStart ? vmProc.heapBreak : null}
-                               access={lastCycle?.mem} cycle={lastCycle?.cycle ?? 0} version={version} jump={jump} />
+                    <MemoryView fetch={fetchMemory} regions={vmProc.regions} symbols={listing?.symbols ?? {}} pc={proc.pc}
+                                sp={proc.registers[2]} brk={vmProc.heapBreak > vmProc.heapStart ? vmProc.heapBreak : null}
+                                access={lastCycle?.mem} cycle={lastCycle?.cycle ?? 0} version={version} jump={jump} />
                   ) : <NotStarted />}
-                </Tabs.Content>
-                <Tabs.Content value="stats" className="h-full overflow-auto scroll-thin">
-                  {loaded && snapshot ? <StatsTab state={snapshot.state} pipelined={pipelined} forwarding={options.forwarding} /> : <NotStarted />}
-                </Tabs.Content>
-                <Tabs.Content value="predictor" className="h-full">
-                  {loaded && snapshot ? <PredictorTab predictor={snapshot.predictor} stats={snapshot.state.stats} cycle={lastCycle} pipelined={pipelined} /> : <NotStarted />}
-                </Tabs.Content>
-                <Tabs.Content value="vm" className="h-full">
-                  <VmTab vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} stats={snapshot?.state.vm}
-                         enabled={options.virtualMemory}
-                         exited={!!snapshot && snapshot.state.processes.every((p) => p.state === 'terminated')}
-                         onEnable={() => applyOptions({ ...options, virtualMemory: true })} />
-                </Tabs.Content>
-                <Tabs.Content value="events" className="h-full">
-                  {loaded ? <EventsTab events={events} total={snapshot?.events.total ?? 0}
-                                       onJump={(addr) => { setJump({ addr, nonce: Date.now() }); setTab('memory') }} /> : <NotStarted />}
-                </Tabs.Content>
-                <Tabs.Content value="settings" className="h-full">
-                  <SettingsTab applied={options} onApply={applyOptions} />
-                </Tabs.Content>
-              </div>
-            </Tabs.Root>
+                </div>
+              )}
+              {page === 'vm' && (
+                <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} stats={loaded ? snapshot?.state.vm : undefined}
+                        enabled={options.virtualMemory} exited={!!proc && proc.state === 'terminated'}
+                        onEnable={() => applyOptions({ ...options, virtualMemory: true })} />
+              )}
+              {page === 'analytics' && (
+                <AnalyticsView state={loaded ? snapshot?.state ?? null : null} predictor={loaded ? snapshot?.predictor ?? null : null}
+                               cycle={lastCycle} pipelined={pipelined} forwarding={options.forwarding} />
+              )}
+              {page === 'events' && (
+                <div className="h-full overflow-hidden rounded-md border border-line bg-surface">
+                  {loaded ? (
+                    <EventsView events={events} total={snapshot?.events.total ?? 0}
+                                onJump={(addr: number) => { setJump({ addr, nonce: Date.now() }); goTo('memory') }} />
+                  ) : <NotStarted />}
+                </div>
+              )}
+            </main>
           </div>
-        </main>
+        </div>
       </div>
+      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} applied={options} onApply={applyOptions} />
     </TooltipProvider>
   )
 }
 
+function SideTab({ active, onClick, icon: Icon, children }: { active: boolean; onClick: () => void; icon: typeof Code2; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active}
+            className={cn('flex h-7 items-center gap-1.5 rounded px-2 text-xs transition-colors', active ? 'bg-hover text-fg' : 'text-fg-2 hover:text-fg')}>
+      <Icon className="size-3.5" strokeWidth={1.75} aria-hidden />
+      {children}
+    </button>
+  )
+}
+
+function Output({ proc }: { proc: Snapshot['state']['processes'][number] | undefined }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
+      {proc?.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{proc.console}</pre>
+        : <p className="text-xs text-fg-3">No output yet. Programs print with ecall: a7 = 1 (int), 4 (string), 11 (char).</p>}
+      {proc?.state === 'terminated' && (
+        <p className={cn('mt-3 border-t border-line pt-2 text-xs', proc.reason === 'exit' ? 'text-tgreen' : 'text-tred')}>
+          {proc.reason === 'exit' ? `Exited with code ${proc.exitCode}` : `Killed: ${proc.reason}`}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ConfigChip({ children }: { children: ReactNode }) {
+  return <span className="num rounded-[3px] border border-line px-1.5 text-2xs leading-[18px] text-fg-3">{children}</span>
+}
+
 function NotStarted() {
-  return <p className="p-4 text-xs text-slate-400">Press Step or Run to start the program.</p>
+  return <p className="p-4 text-xs text-fg-3">Press Step or Run to start the program.</p>
 }

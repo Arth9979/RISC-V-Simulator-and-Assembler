@@ -1,20 +1,127 @@
 @import "tailwindcss";
 
-@theme {
+/* Every colour comes from a token so the dark (default) and light themes share all components.
+   Utilities: bg-canvas/surface/elevated/hover, border-line-subtle/line/line-strong, text-fg/fg-2/fg-3,
+   bg-accent + text-accent-fg, and tone colours t{blue,green,amber,purple,teal,red,slate} (+ "-bg"). */
+@theme inline {
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--text-primary);
+  --color-fg-2: var(--text-secondary);
+  --color-fg-3: var(--text-muted);
+  --color-accent: var(--accent-primary);
+  --color-accent-fg: var(--accent-primary-fg);
+  --color-focus: var(--accent-focus);
+
+  --color-tblue: var(--tone-blue);
+  --color-tblue-bg: var(--tone-blue-bg);
+  --color-tgreen: var(--tone-green);
+  --color-tgreen-bg: var(--tone-green-bg);
+  --color-tamber: var(--tone-amber);
+  --color-tamber-bg: var(--tone-amber-bg);
+  --color-tpurple: var(--tone-purple);
+  --color-tpurple-bg: var(--tone-purple-bg);
+  --color-tteal: var(--tone-teal);
+  --color-tteal-bg: var(--tone-teal-bg);
+  --color-tred: var(--tone-red);
+  --color-tred-bg: var(--tone-red-bg);
+  --color-tslate: var(--tone-slate);
+  --color-tslate-bg: var(--tone-slate-bg);
+}
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0b0d10;
+  --bg-surface: #111418;
+  --bg-elevated: #171b21;
+  --bg-hover: #1e242c;
+  --border-subtle: #1f242d;
+  --border-default: #2a313c;
+  --border-strong: #3b4452;
+  --text-primary: #e6edf3;
+  --text-secondary: #8b949e;
+  --text-muted: #59636e;
+  --accent-primary: #e6edf3;
+  --accent-primary-fg: #0b0d10;
+  --accent-focus: #58a6ff;
+
+  --tone-blue: #6cb6ff;   --tone-blue-bg: #122133;
+  --tone-green: #56d364;  --tone-green-bg: #12261e;
+  --tone-amber: #e3b341;  --tone-amber-bg: #292010;
+  --tone-purple: #bc8cff; --tone-purple-bg: #221830;
+  --tone-teal: #39c5cf;   --tone-teal-bg: #102629;
+  --tone-red: #f85149;    --tone-red-bg: #2d1418;
+  --tone-slate: #8b949e;  --tone-slate-bg: #1e242c;
+
+  --diff-read-bg: rgba(88, 166, 255, 0.16);
+  --diff-write-bg: rgba(86, 211, 100, 0.18);
+  --diff-bad-bg: rgba(248, 81, 73, 0.18);
+  --diff-change-bg: rgba(227, 179, 65, 0.16);
+
+  --syntax-comment: #6e7681;
+  --syntax-mnemonic: #ff7b72;
+  --syntax-directive: #d2a8ff;
+  --syntax-label: #ffa657;
+  --syntax-register: #79c0ff;
+  --syntax-number: #a5d6ff;
+  --syntax-string: #a5d6ff;
+  --selection: rgba(88, 166, 255, 0.25);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f3f4f6;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-hover: #f1f5f9;
+  --border-subtle: #eef0f3;
+  --border-default: #e2e5ea;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #57606a;
+  --text-muted: #9aa4b0;
+  --accent-primary: #0f172a;
+  --accent-primary-fg: #ffffff;
+  --accent-focus: #2563eb;
+
+  --tone-blue: #1d4ed8;   --tone-blue-bg: #eff6ff;
+  --tone-green: #15803d;  --tone-green-bg: #f0fdf4;
+  --tone-amber: #b45309;  --tone-amber-bg: #fffbeb;
+  --tone-purple: #7e22ce; --tone-purple-bg: #faf5ff;
+  --tone-teal: #0f766e;   --tone-teal-bg: #f0fdfa;
+  --tone-red: #b91c1c;    --tone-red-bg: #fef2f2;
+  --tone-slate: #57606a;  --tone-slate-bg: #f1f5f9;
+
+  --diff-read-bg: rgba(37, 99, 235, 0.12);
+  --diff-write-bg: rgba(22, 163, 74, 0.14);
+  --diff-bad-bg: rgba(220, 38, 38, 0.12);
+  --diff-change-bg: rgba(217, 119, 6, 0.14);
+
+  --syntax-comment: #6e7781;
+  --syntax-mnemonic: #cf222e;
+  --syntax-directive: #8250df;
+  --syntax-label: #953800;
+  --syntax-register: #0550ae;
+  --syntax-number: #0a3069;
+  --syntax-string: #0a3069;
+  --selection: rgba(37, 99, 235, 0.18);
 }
 
 @layer base {
-  html {
-    color-scheme: light;
-  }
   body {
-    @apply bg-slate-100 font-sans text-[13px] text-slate-900 antialiased;
+    @apply bg-canvas font-sans text-[13px] text-fg antialiased;
   }
-  /* numbers never change width while they update */
   .num,
   code {
     @apply font-mono tabular-nums;
@@ -22,43 +129,61 @@
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
+  a:focus-visible,
   [role="tab"]:focus-visible {
-    @apply outline-2 outline-offset-1 outline-blue-500;
+    @apply outline-1 outline-offset-1 outline-focus;
+  }
+  ::selection {
+    background: var(--selection);
   }
 }
 
 @layer components {
   .control {
-    @apply h-7 rounded-md border border-slate-200 bg-white px-2 text-[13px] text-slate-800 shadow-xs
-      hover:border-slate-300 disabled:cursor-default disabled:opacity-45;
+    @apply h-7 rounded border border-line bg-elevated px-2 text-[13px] text-fg hover:border-line-strong
+      disabled:cursor-default disabled:opacity-40;
   }
   .scroll-thin {
     scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
 }
 
 /* ---------- CodeMirror */
+.editor {
+  height: 100%;
+}
 .editor .cm-editor {
   height: 100%;
-  background: white;
+  background: var(--bg-surface);
+  color: var(--text-primary);
   font-size: 12.5px;
 }
 .editor .cm-content,
 .editor .cm-gutters {
   font-family: var(--font-mono);
 }
+.editor .cm-content {
+  caret-color: var(--accent-focus);
+}
+.editor .cm-cursor {
+  border-left-color: var(--accent-focus);
+}
 .editor .cm-gutters {
-  background: #f8fafc;
-  border-right: 1px solid #e5e7eb;
-  color: #94a3b8;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
 }
 .editor .cm-activeLine {
-  background: #f8fafc;
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 .editor .cm-activeLineGutter {
-  background: #eef2f7;
-  color: #475569;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.editor .cm-selectionBackground,
+.editor .cm-focused .cm-selectionBackground {
+  background: var(--selection) !important;
 }
 .editor .cm-focused {
   outline: none;
@@ -72,28 +197,40 @@
   right: 8px;
   top: 2px;
   font: 600 10px/14px var(--font-mono);
-  letter-spacing: 0.02em;
-  padding: 0 5px;
-  border-radius: 4px;
-  color: #334155;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid #e2e8f0;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
 }
-.editor .cm-stage-IF { background: #eff6ff; box-shadow: inset 2px 0 0 #3b82f6; }
-.editor .cm-stage-ID { background: #f0fdf4; box-shadow: inset 2px 0 0 #22c55e; }
-.editor .cm-stage-EX { background: #fffbeb; box-shadow: inset 2px 0 0 #f59e0b; }
-.editor .cm-stage-MEM { background: #faf5ff; box-shadow: inset 2px 0 0 #a855f7; }
-.editor .cm-stage-WB { background: #f0fdfa; box-shadow: inset 2px 0 0 #14b8a6; }
+.editor .cm-stage-IF { background: color-mix(in srgb, var(--tone-blue) 9%, transparent); box-shadow: inset 2px 0 0 var(--tone-blue); }
+.editor .cm-stage-ID { background: color-mix(in srgb, var(--tone-green) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-green); }
+.editor .cm-stage-EX { background: color-mix(in srgb, var(--tone-amber) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-amber); }
+.editor .cm-stage-MEM { background: color-mix(in srgb, var(--tone-purple) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-purple); }
+.editor .cm-stage-WB { background: color-mix(in srgb, var(--tone-teal) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-teal); }
+.editor .cm-tooltip {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+}
 .editor .cm-tooltip-lint {
   font-family: var(--font-sans);
   font-size: 12px;
 }
+.editor .cm-diagnostic-error {
+  border-left-color: var(--tone-red);
+}
+.editor .cm-lintRange-error {
+  background-image: none;
+  text-decoration: underline wavy var(--tone-red);
+  text-underline-offset: 3px;
+}
 
-/* ---------- change highlights */
-@keyframes flash-read { from { background-color: #dbeafe; } to { background-color: #eff6ff; } }
-@keyframes flash-write { from { background-color: #bbf7d0; } to { background-color: #f0fdf4; } }
-@keyframes flash-bad { from { background-color: #fecaca; } to { background-color: #fef2f2; } }
-@keyframes flash-change { from { background-color: #fde68a; } to { background-color: #fffbeb; } }
+/* ---------- change highlights: a short tint that settles */
+@keyframes flash-read { from { background-color: var(--diff-read-bg); } to { background-color: color-mix(in srgb, var(--diff-read-bg) 45%, transparent); } }
+@keyframes flash-write { from { background-color: var(--diff-write-bg); } to { background-color: color-mix(in srgb, var(--diff-write-bg) 45%, transparent); } }
+@keyframes flash-bad { from { background-color: var(--diff-bad-bg); } to { background-color: color-mix(in srgb, var(--diff-bad-bg) 45%, transparent); } }
+@keyframes flash-change { from { background-color: var(--diff-change-bg); } to { background-color: color-mix(in srgb, var(--diff-change-bg) 45%, transparent); } }
 .flash-read { animation: flash-read 0.6s ease-out forwards; }
 .flash-write { animation: flash-write 0.6s ease-out forwards; }
 .flash-bad { animation: flash-bad 0.6s ease-out forwards; }

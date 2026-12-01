@@ -21,19 +21,16 @@ On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-g
 
 ## Web app
 
-The web app is a single-page workbench:
+The web app is a dark, high-density workbench, with a light theme available as a toggle:
 
-- **Editor:** live error checking, and markers showing which pipeline stage each line's instruction is in.
-- **Controls:** Step, Step 10, Animate (adjustable speed), Run, Pause and Reset.
-- **Pipeline:** the five stages with stalls, squashed instructions, forwarding paths and memory accesses, and a pipeline diagram over recent cycles.
-- **Registers.**
-- **Inspector tabs:**
-  - *Memory:* code, data, heap and stack views, word or byte cells, hex / dec / ASCII, the word read or written this cycle highlighted, PC, SP and heap-break markers.
-  - *Statistics:* CPI, IPC, instruction mix, hazards and forwarding counts.
-  - *Predictor:* the BTB with 2-bit states, accuracy, and this cycle's hit or misprediction.
-  - *Virtual memory:* physical frames with replacement metadata, the TLB, and page tables.
-  - *Events:* a filterable kernel event log with JSON export.
-  - *Settings:* every command-line option, applied with an explicit Apply & reset.
+- **Top bar** (always visible): Step, Step 10, Animate (adjustable speed), Run, Pause and Reset, plus status, cycle count and CPI. A gear opens Settings in a side drawer, with every command-line option applied by an explicit Apply & reset.
+- **Program sidebar** (collapsible): the editor, with live error checking and markers showing which pipeline stage each line's instruction is in, or the program's output.
+- **Pages** (with their own URLs, so the back button works):
+  - *Pipeline:* stage cards, this cycle's forwarding, memory access, stalls and flushes, a timing diagram, and all 32 registers.
+  - *Memory:* code, data, heap and stack views; word or byte cells; hex, dec or ASCII; the word read or written this cycle highlighted; PC, SP and heap-break markers.
+  - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
+  - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
+  - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
 Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory and forwarding, teal write-back, red flushes, faults and kills.
 
