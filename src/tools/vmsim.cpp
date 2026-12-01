@@ -12,7 +12,7 @@
 #include <map>
 #include <sstream>
 
-#include "vmm.h"
+#include "../vmm.hpp"
 
 using namespace vmm;
 

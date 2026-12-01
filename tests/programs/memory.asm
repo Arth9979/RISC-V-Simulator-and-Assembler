@@ -21,11 +21,11 @@ addi x2, x2, -8
 sw x7, 0(x2)
 lw x13, 0(x2)
 addi x2, x2, 8
-# ld / sd move 32 bits (the registers are 32 bits wide)
+# word store / load through the data segment and the stack
 addi x21, x0, 123
-sd x21, 8(x1)
-ld x22, 8(x1)
+sw x21, 8(x1)
+lw x22, 8(x1)
 addi x2, x2, -8
-sd x21, 0(x2)
-ld x23, 0(x2)
+sw x21, 0(x2)
+lw x23, 0(x2)
 addi x2, x2, 8

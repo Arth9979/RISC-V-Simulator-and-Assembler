@@ -284,17 +284,17 @@ private:
         if (tok.size() > 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) { base = 16; digits = tok.substr(2); }
         else if (tok.size() > 2 && tok[0] == '0' && (tok[1] == 'b' || tok[1] == 'B')) { base = 2; digits = tok.substr(2); }
         if (digits.empty()) throw AsmError("bad number '" + tok + "'");
-        int64_t v = 0;
+        uint64_t v = 0;
         for (char ch : digits) {
-            int d;
-            if (std::isdigit(static_cast<unsigned char>(ch))) d = ch - '0';
-            else if (std::isalpha(static_cast<unsigned char>(ch))) d = std::tolower(static_cast<unsigned char>(ch)) - 'a' + 10;
+            unsigned d;
+            if (std::isdigit(static_cast<unsigned char>(ch))) d = static_cast<unsigned>(ch - '0');
+            else if (std::isalpha(static_cast<unsigned char>(ch))) d = static_cast<unsigned>(std::tolower(static_cast<unsigned char>(ch)) - 'a' + 10);
             else d = 99;
-            if (d >= base) throw AsmError("bad number '" + tok + "'");
-            v = v * base + d;
-            if (v > 0xFFFFFFFFFFFFll) throw AsmError("number too large: " + tok);
+            if (d >= static_cast<unsigned>(base)) throw AsmError("bad number '" + tok + "'");
+            if (v > (UINT64_MAX - d) / static_cast<unsigned>(base)) throw AsmError("number too large: " + tok);
+            v = v * static_cast<unsigned>(base) + d;
         }
-        return v;
+        return static_cast<int64_t>(v);   // values above INT64_MAX wrap; only .dword can hold them
     }
 
     // Parses one (possibly escaped) character starting at s[p]; leaves p after it.

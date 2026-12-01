@@ -1,4 +1,4 @@
-#include "vmm.h"
+#include "vmm.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -238,11 +238,12 @@ void VMM::terminate(int pid, const std::string &reason, int exitCode) {
     if (!hasProcess(pid)) return;
     Process &p = procs_[pid];
     if (p.state == PROC_TERMINATED) return;
-    p.finalData.clear();
-    p.finalStack.clear();
-    for (uint32_t i = 0; i < 64; i++) {            // keep a memory image so results can be inspected after exit
-        p.finalData.push_back(debugLoad32(pid, DATA_BASE + 4 * i));
-        p.finalStack.push_back(debugLoad32(pid, INITIAL_SP - 4 * i));
+    p.finalPages.clear();
+    for (std::map<uint32_t, PTE>::const_iterator it = p.pt.begin(); it != p.pt.end(); ++it) {   // keep the memory image
+        std::vector<uint8_t> page(cfg_.pageSize, 0);
+        uint32_t base = it->first << pageShift_;
+        for (uint32_t i = 0; i < cfg_.pageSize; i++) page[i] = debugByte(pid, base + i);
+        p.finalPages[it->first] = page;
     }
     p.finalPt = p.pt;
     freeFramesOf(pid);
@@ -380,21 +381,26 @@ bool VMM::peekWord(int pid, uint32_t vaddr, uint32_t &word) const {
     return true;
 }
 
+uint8_t VMM::debugByte(int pid, uint32_t a) const {
+    uint32_t vpn = a >> pageShift_;
+    std::map<int, Process>::const_iterator pr = procs_.find(pid);
+    if (pr == procs_.end()) return 0;
+    if (pr->second.state == PROC_TERMINATED) {
+        std::map<uint32_t, std::vector<uint8_t>>::const_iterator f = pr->second.finalPages.find(vpn);
+        return f == pr->second.finalPages.end() ? 0 : f->second[a & pageMask_];
+    }
+    const PTE *e = pte(pid, vpn);
+    if (e && e->present) return frameBytes(e->frame)[a & pageMask_];
+    if (e) {
+        std::map<std::pair<int, uint32_t>, std::vector<uint8_t>>::const_iterator b = backing_.find(std::make_pair(pid, vpn));
+        if (b != backing_.end() && b->second.size() == cfg_.pageSize) return b->second[a & pageMask_];
+    }
+    return 0;
+}
+
 uint32_t VMM::debugLoad32(int pid, uint32_t vaddr) const {
     uint32_t v = 0;
-    for (uint32_t i = 0; i < 4; i++) {
-        uint32_t a = vaddr + i;
-        uint32_t vpn = a >> pageShift_;
-        const PTE *e = pte(pid, vpn);
-        uint8_t byte = 0;
-        if (e && e->present) {
-            byte = frameBytes(e->frame)[a & pageMask_];
-        } else if (e) {
-            std::map<std::pair<int, uint32_t>, std::vector<uint8_t>>::const_iterator b = backing_.find(std::make_pair(pid, vpn));
-            if (b != backing_.end() && b->second.size() == cfg_.pageSize) byte = b->second[a & pageMask_];
-        }
-        v |= (uint32_t)byte << (8 * i);
-    }
+    for (uint32_t i = 0; i < 4; i++) v |= (uint32_t)debugByte(pid, vaddr + i) << (8 * i);
     return v;
 }
 

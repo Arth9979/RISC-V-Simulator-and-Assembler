@@ -1,213 +1,169 @@
-# RISC-V Assembler and Simulator Suite  
+# RISC-V Assembler and Simulator
 
-This project provides a complete toolchain for working with RISC-V assembly: an assembler that converts RISC-V assembly code to machine code, and a pipelined processor simulator with a modern GUI for visualizing and analyzing RISC-V program execution.
+An RV32IM toolchain for learning computer architecture:
 
----
+- **`rvasm`**: an assembler that turns RISC-V assembly into `.mc` machine-code listings.
+- **`rvsim`**: a simulator with two CPU models, a 5-stage pipeline (forwarding, hazard detection, branch prediction) and a single-cycle CPU. It also has optional virtual memory (demand paging, TLB, FIFO/LRU/Clock/Optimal replacement) and runs several programs as processes.
+- **`vmsim`**: drives the virtual memory manager without a CPU, for policy experiments.
 
-## Table of Contents
-- [Project Overview](#project-overview)
-- [Directory Structure](#directory-structure)
-- [Features](#features)
-- [Requirements](#requirements)
-- [Setup Instructions](#setup-instructions)
-- [Usage](#usage)
-  - [Assembler](#assembler)
-  - [Simulator (CLI/GUI)](#simulator-cligui)
-- [Input/Output File Formats](#inputoutput-file-formats)
-- [Example Files](#example-files)
-- [Acknowledgments](#acknowledgments)
+The simulator core is a library (`src/`) with no global state and no file or console I/O. The command-line tools sit on top of it, and a future GUI (planned as a web app with the core compiled to WebAssembly) will too.
 
----
+## Building
 
-## Project Overview
+You need a C++17 compiler and CMake 3.16+. The code is tested with GCC (16 on Windows/MSYS2, and the default GCC on Ubuntu in CI).
 
-- **Assembler (CS204_Phase1):**
-  - Converts RISC-V assembly code into machine code (.mc format).
-  - Supports all major RISC-V instruction formats (R, I, S, SB, U, UJ).
-  - Handles both text and data segments, with output in a structured, annotated format.
-
-- **Virtual memory (optional, off by default):** demand paging, TLB, FIFO/LRU/Clock/Optimal replacement, page-fault traps,
-  system calls and multiple processes. See [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md).
-
-- **Simulator (CS204_Phase3):**
-  - Simulates the execution of RISC-V machine code in a pipelined processor architecture.
-  - Provides a feature-rich GUI for step-by-step execution, pipeline visualization, and performance analysis.
-  - Supports both pipelined and non-pipelined execution modes.
-
----
-
-## Directory Structure
-
-```
-CS204_Phase1/
-  main.cpp              # Assembler entry point
-  TEXT_SEGMENT.h        # Text segment parsing and code generation
-  DATA_SEGMENT.h        # Data segment parsing and storage
-  test.asm, testForDataSegment.asm  # Example assembly files
-  output.mc             # Example output machine code
-  readme.md             # (Legacy) Assembler documentation
-
-CS204_Phase3/
-  GUI.py                # PyQt5 GUI for the simulator
-  trueOrignal.cpp       # Main pipelined simulator logic
-  nonPipelined.cpp      # Non-pipelined simulator logic
-  nonPipelined.h        # Non-pipelined simulator header
-  vmm.h / vmm.cpp       # Virtual memory manager (page tables, frames, TLB, replacement, kernel services)
-  vmhost.h / vmhost.cpp # VM options, .mc loading, report files
-  vmsim.cpp             # CPU-free VM tool: workloads, policy comparison, self-test
-  Makefile.unknown      # Makefile for building the simulator
-  *.mc                  # Example machine code files (bubblesort.mc, fib.mc, factorial.mc)
-  README.md             # (Legacy) Simulator documentation
-```
-
----
-
-## Features
-
-### Assembler
-- Supports RISC-V instruction formats: R, I, S, SB (branch), U, UJ (jump).
-- Parses `.text` and `.data` segments, outputting machine code and data in little-endian format.
-- Provides detailed output with instruction breakdown and comments.
-- Error handling for invalid instructions, unsupported formats, and immediate value range checks.
-
-### Simulator & GUI
-- **Pipelined Execution Visualization:** Real-time view of IF, ID, EX, MEM, WB stages.
-- **Step-by-step Execution:** Cycle-by-cycle simulation and inspection.
-- **Data Forwarding & Hazard Visualization:** Toggle and observe pipeline hazards, stalls, and bubbles.
-- **Memory & Register Inspection:** View register and memory contents at any cycle.
-- **Branch Prediction Analysis:** Track and analyze branch predictor performance.
-- **Performance Statistics:** CPI, instruction counts, stalls, and more.
-- **Customizable Options:** Configure simulation parameters via GUI.
-- **Snapshotting:** Save and review processor state at each cycle.
-
----
-
-## Requirements
-
-- **Assembler:**
-  - C++ compiler (g++ recommended)
-
-- **Simulator:**
-  - C++ compiler (g++ recommended)
-  - Python 3.6+
-  - PyQt5 (`pip install PyQt5`)
-
----
-
-## Setup Instructions
-
-### 1. Clone the Repository
 ```bash
-git clone <repository-url>
-cd <repository-directory>
+cmake -S . -B build -G Ninja        # or omit -G Ninja to use the default generator
+cmake --build build
 ```
 
-### 2. Build the Assembler (CS204_Phase1)
-```bash
-cd CS204_Phase1
-g++ main.cpp -o assembler
-```
-
-### 3. Build the Simulator (CS204_Phase3)
-- **With Makefile:**
-  ```bash
-  cd ../CS204_Phase3
-  make -f Makefile.unknown
-  # or manually:
-  g++ -std=c++11 -Wall -Wextra -o risc_v_simulator trueOrignal.cpp nonPipelined.cpp vmm.cpp vmhost.cpp
-  ```
-
-### 4. Install Python Dependencies (for GUI)
-```bash
-pip install PyQt5
-```
-
----
+On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`). MinGW builds link the C++ runtime statically, so the programs run regardless of which runtime DLLs are on `PATH`.
 
 ## Usage
 
-### Assembler
-1. Prepare your RISC-V assembly file (e.g., `test.asm`).
-2. Run the assembler:
-   ```bash
-   ./assembler test.asm output.mc
-   ```
-   - Input: Assembly file
-   - Output: Machine code file (`output.mc`)
+```bash
+build/rvsim program.asm                       # assemble on the fly and run on the pipeline
+build/rvsim examples/fib.mc --single-cycle    # .mc files are loaded directly
+build/rvsim prog.asm --no-forwarding --predictor 1bit
+build/rvsim prog.asm --json state.json --trace cycles.jsonl
+build/rvsim a.asm b.asm --vm --frames 4 --page-size 256 --policy lru --quantum 50   # two processes
+build/rvasm program.asm program.mc            # just assemble
+```
 
-### Simulator (CLI/GUI)
+`rvsim --help` lists every option. The exit status is 0 when the program finished (or stopped at an `ebreak`), 1 on a load or assembly error, 2 on bad usage, and 3 when the cycle limit (`--max-cycles`, default 10 million) was reached.
 
-#### Command-Line Simulator
-- Run the simulator on a `.mc` file:
-  ```bash
-  ./risc_v_simulator --input bubblesort.mc
-  # Additional flags:
-  #   --no-pipeline         # Disable pipelining
-  #   --no-forwarding       # Disable data forwarding
-  #   --print-registers     # Print registers each cycle
-  #   --print-pipeline      # Print pipeline registers
-  #   --print-bp            # Print branch predictor info
-  #   --save-snapshots      # Save cycle-by-cycle snapshots
-  #   --trace <N|PC>        # Trace instruction by number or PC
-  #   --step                # Enable step mode
-  ```
+### Output
 
-#### GUI Simulator
-1. Run the GUI:
-   ```bash
-   python3 GUI.py
-   ```
-2. Select a `.mc` file from the dropdown.
-3. Configure simulation options (pipelining, forwarding, tracing, etc.).
-4. Use the GUI to run, step, and inspect the simulation.
+Without options, `rvsim` prints a summary: how each process ended, its non-zero registers, its console output, cycles, CPI, stalls and mispredictions.
 
----
+- `--json FILE` (`-` for stdout) writes the full final state as JSON:
+  - status;
+  - configuration;
+  - statistics;
+  - for every process, its registers, exit code or kill reason, console output and memory words. By default these are the first 64 words of data and the top 64 words of stack; choose others with `--dump ADDR:WORDS`.
+  - virtual memory statistics;
+  - the kernel event log.
+- `--trace FILE` writes one JSON line per cycle with:
+  - the instruction in each stage (IF, ID, EX, MEM, WB);
+  - whether ID stalled or a misprediction flushed IF/ID;
+  - every forwarding path used;
+  - kernel events.
 
-## Input/Output File Formats
+## The machine
 
-### Assembly Input (for Assembler)
-- Standard RISC-V assembly with `.text` and `.data` segments.
-- Example:
-  ```assembly
-  .data
-  arr: .word 10, 9, 8, 7
-  .text
-  addi x1, x0, 5
-  lw x2, 0(x1)
-  add x3, x1, x2
-  ```
+### Memory
 
-### Machine Code Input (for Simulator)
-- `.mc` files: Each line contains instruction address, hex code, assembly, and comments.
-- Example:
-  ```
-  0x0 0x003100b3 , add x1 x2 x3 # 0110011-000-0000000-00001-00010-00011-NULL # x1 = x2 + x3
-  0x4 0x0062f233 , and x4 x5 x6 # 0110011-111-0000000-00100-00101-00110-NULL # x4 = x5 & x6
-  ...
-  Address: 10000000 | Data: 0x12 0x2a 0x41 0xaa
-  ```
+Every process has the same address space in every mode:
 
----
+| Region | Addresses | Access |
+|---|---|---|
+| code | `0x00000000` up to the end of the program | read, execute |
+| data | `0x10000000` up to the end of `.data` (rounded up to a page) | read, write |
+| heap | right after the data, grown with `sbrk` | read, write |
+| stack | the 8 KiB below `0x80000000` (`--stack-bytes`); `sp` starts at `0x7FFFFFDC` | read, write |
 
-## Example Files
-- `CS204_Phase1/test.asm`, `CS204_Phase1/testForDataSegment.asm`: Example assembly files.
-- `CS204_Phase1/output.mc`, `CS204_Phase3/bubblesort.mc`, `fib.mc`, `factorial.mc`: Example machine code files.
+Any of the following kills the process, in every mode:
 
----
+- a load or store outside these regions;
+- a store to the code segment;
+- a jump to data;
+- a misaligned access;
+- an illegal instruction.
+
+So a program behaves identically whatever the configuration, and only timing and paging statistics change. Without `--vm`, memory is ideal: pages are always present and translation is free. With `--vm`, see [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md).
+
+### Program end and system calls
+
+A program ends when it runs past its last instruction, or with an exit system call. `ecall` takes the call number in `a7`:
+
+| a7 | Call |
+|---|---|
+| 1 | `print_int(a0)` |
+| 4 | `print_string(a0)` (NUL-terminated) |
+| 9 | `sbrk(a0)`: grow or shrink the heap; returns the old break in `a0`, or -1 |
+| 10 | `exit` (code 0) |
+| 11 | `print_char(a0)` |
+| 17, 93 | `exit(a0)` |
+
+`ebreak` stops the run, and the next step resumes after it.
+
+### CPU models
+
+- **Pipeline** (default): IF, ID, EX, MEM, WB.
+  - The register file is written in the first half of a cycle and read in the second.
+  - With forwarding, results go from EX/MEM and MEM/WB to EX, and from MEM/WB to MEM for store data. A load followed by an instruction that uses its result stalls one cycle; a store of the loaded value does not stall.
+  - Without forwarding, a dependent instruction waits in ID until its producer writes back.
+  - Branches and jumps resolve in EX. A misprediction costs 2 cycles.
+  - The branch predictor is a direct-mapped branch target buffer (`--btb`, default 16 entries) with 2-bit counters. `--predictor 1bit` and `--predictor static` (always not taken) are the alternatives.
+  - Instructions are counted when they retire, so wrong-path work never shows up in the statistics.
+  - Every trap is taken when the instruction reaches MEM, so traps are precise.
+- **Single-cycle** (`--single-cycle`): one instruction per cycle. It uses the same decoder, ALU and memory system as the pipeline.
+
+## Assembly language
+
+`rvasm` accepts GNU-style RISC-V assembly:
+
+- **Instructions:** all of RV32I and RV32M (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu`), plus `fence` (a no-op), `ecall` and `ebreak`.
+- **Pseudo-instructions:** `nop`, `li`, `la`, `mv`, `not`, `neg`, `seqz`, `snez`, `sltz`, `sgtz`, `beqz`, `bnez`, `blez`, `bgez`, `bltz`, `bgtz`, `bgt`, `ble`, `bgtu`, `bleu`, `j`, `jr`, `ret`, `call`, `tail`. `jal label` and `jalr rs` default `rd` to `ra`.
+- **Registers:** `x0` to `x31`, ABI names (`zero`, `ra`, `sp`, `a0`, `t0`, `s0`, ...) and `fp`.
+- **Operands:**
+  - immediates in decimal, `0x` hex, `0b` binary or `'c'` characters;
+  - symbols, and sums or differences such as `table+8`;
+  - `%hi(sym)` and `%lo(sym)`;
+  - memory operands as `offset(reg)` or `(reg)`.
+- **Directives:**
+  - sections: `.text`, `.data`;
+  - data: `.byte`, `.half`, `.word`, `.dword`, `.ascii`, `.asciz`/`.string`, `.space`/`.zero`;
+  - alignment: `.align`/`.p2align` (power of two) and `.balign`;
+  - constants: `.equ`/`.set`;
+  - ignored: `.globl` and similar.
+- **Labels:** may appear in `.text` and `.data`, several to a line, and before a statement.
+- **Errors:** every error is reported as `file:line: error: message`, and the assembler exits with status 1. This covers unknown instructions, bad registers, out-of-range immediates, undefined or duplicate labels, and RV64-only instructions.
+
+### `.mc` format
+
+```
+0x0 0x00500093 , addi x1, x0, 5  # line 3: addi x1, x0, 5
+...
+0x18 0xffffffff , TERMINATE # end of text segment
+;; SYMBOL loop 0x00000008
+;; DATA SEGMENT (starting at address 0x10000000)
+Address: 10000000 | Data: 0x01 0x02 0x03 0x04
+```
+
+Each instruction line gives the address, the instruction word, its disassembly (which re-assembles to the same word) and the source line. Symbol lines and data follow.
 
 ## Tests
 
 ```bash
-python3 tests/run_tests.py          # builds both tools, then runs all checks
+python3 tests/run_tests.py            # builds, then ~280 checks
+python3 tests/fuzz.py -n 200 --vm     # random programs vs. a Python RV32IM model, every CPU / VM configuration
+python3 tests/fuzz.py -n 100 --multi  # random programs running concurrently as processes
+python3 tests/test_vmm.py             # replacement policies and TLB vs. independent Python models
+python3 tools/vm_benchmark.py         # page-replacement comparison on generated workloads
 ```
 
-Assembles `tests/programs/*.asm`, compares the assembler's output with an independent reference encoder,
-and runs each program (plus the sample `.mc` files) in pipelined+forwarding, pipelined without forwarding
-and non-pipelined mode, checking registers and memory against the `# EXPECT` lines in each program.
+`run_tests.py` covers:
 
----
+- **The assembler:** it is checked word for word against an independent reference encoder, against rejected bad input, against CRLF line endings, and against re-assembly of its own disassembly.
+- **The `# EXPECT` programs in `tests/programs`:** each runs in every CPU and VM configuration.
+- **Exact pipeline timing:** stalls, the absence of false stalls, and misprediction cost.
+- **Kernel behaviour:** exit, illegal instructions, breakpoints and the cycle limit.
+- **The virtual memory scenarios in `tests/vm_programs`.**
 
-## Acknowledgments
-This project was developed as part of a Computer Architecture course to help students understand RISC-V assembly, pipelined processor architecture, and simulation techniques.
+## Layout
 
---- 
+```
+src/
+  isa.*          RV32IM: decode, encode, execute, disassemble (one table for everything)
+  assembler.*    two-pass assembler
+  program.*      program image, .mc reader/writer
+  machine.*      CPU models, kernel, branch predictor
+  vmm.*          virtual memory manager (page tables, frames, TLB, replacement, system calls)
+  report.*       state and per-cycle JSON
+  cli/           rvasm, rvsim
+  tools/         vmsim
+examples/        sample .mc programs
+tests/           regression tests, fuzzer, test programs
+tools/           vm_benchmark.py
+```

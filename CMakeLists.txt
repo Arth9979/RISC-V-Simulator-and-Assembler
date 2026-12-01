@@ -26,8 +26,18 @@ add_library(rvcore STATIC
     src/isa.cpp
     src/program.cpp
     src/assembler.cpp
+    src/vmm.cpp
+    src/machine.cpp
+    src/report.cpp
 )
 target_include_directories(rvcore PUBLIC src)
 
 add_executable(rvasm src/cli/rvasm.cpp)
 target_link_libraries(rvasm PRIVATE rvcore)
+
+add_executable(rvsim src/cli/rvsim.cpp)
+target_link_libraries(rvsim PRIVATE rvcore)
+
+# CPU-free virtual memory tool: synthetic workloads, policy comparison, self-test
+add_executable(vmsim src/tools/vmsim.cpp)
+target_link_libraries(vmsim PRIVATE rvcore)
