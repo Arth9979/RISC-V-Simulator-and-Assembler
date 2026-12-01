@@ -70,7 +70,7 @@ onmessage = async (e: MessageEvent<Request>) => {
           state: JSON.parse(s.state(false)),
           predictor: JSON.parse(s.predictor()),
           vm: req.withVm ? JSON.parse(s.vm()) : null,
-          events: JSON.parse(s.events(req.eventsFrom, 500)),
+          events: JSON.parse(s.events(req.eventsFrom, 5000)),
         })
       case 'memory':
         return reply(req.id, JSON.parse(s.memory(req.pid, req.addr, req.words)))

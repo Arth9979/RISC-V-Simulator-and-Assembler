@@ -1,0 +1,208 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { Search } from 'lucide-react'
+import { cn, Pill, Segmented, th } from '../ui/primitives'
+import { parseAddress, shortHex } from '../format'
+import type { MemAccess, Region } from '../sim/types'
+
+const ROW_BYTES = 16
+const MAX_ROWS = 65536 // 1 MiB per view
+
+interface Props {
+  fetch: (addr: number, words: number) => Promise<number[]>
+  regions: Region[]
+  symbols: Record<string, number>
+  pc: number
+  sp: number
+  brk: number | null
+  access: MemAccess | undefined
+  cycle: number
+  version: number
+  jump: { addr: number; nonce: number } | null
+}
+
+type Unit = 'word' | 'byte'
+type Format = 'hex' | 'dec' | 'ascii'
+interface View { name: string; start: number; end: number }
+
+const hex2 = (b: number) => b.toString(16).padStart(2, '0')
+const hex8 = (w: number) => (w >>> 0).toString(16).padStart(8, '0')
+const ascii = (b: number) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '·')
+
+export function MemoryTab({ fetch, regions, symbols, pc, sp, brk, access, cycle, version, jump }: Props) {
+  const regionView = (name: string): View | null => {
+    const r = regions.find((x) => x.name === name)
+    if (!r) return null
+    const end = Math.max(r.end, r.start + 256) // an empty heap still shows its first bytes
+    return { name, start: r.start, end: Math.min(end, r.start + MAX_ROWS * ROW_BYTES) }
+  }
+  const [view, setView] = useState<View>(() => regionView('data') ?? regionView('code') ?? { name: 'data', start: 0x10000000, end: 0x10000400 })
+  const [unit, setUnit] = useState<Unit>('word')
+  const [format, setFormat] = useState<Format>('hex')
+  const [query, setQuery] = useState('')
+  const [bad, setBad] = useState(false)
+  const [words, setWords] = useState<Map<number, number>>(new Map())
+  const scroller = useRef<HTMLDivElement>(null)
+
+  const rows = Math.max(1, Math.ceil((view.end - view.start) / ROW_BYTES))
+  const virtual = useVirtualizer({ count: rows, getScrollElement: () => scroller.current, estimateSize: () => 24, overscan: 16 })
+  const items = virtual.getVirtualItems()
+  const first = items[0]?.index ?? 0
+  const last = items[items.length - 1]?.index ?? 0
+
+  // fetch the visible rows (and again after every step)
+  useEffect(() => {
+    let live = true
+    const from = view.start + first * ROW_BYTES
+    const count = ((last - first + 1) * ROW_BYTES) / 4
+    fetch(from, count).then((ws) => {
+      if (!live) return
+      setWords((old) => {
+        const m = new Map(old)
+        ws.forEach((w, i) => m.set(from + 4 * i, w))
+        return m
+      })
+    })
+    return () => {
+      live = false
+    }
+  }, [fetch, view.start, first, last, version])
+
+  useEffect(() => setWords(new Map()), [view.start, view.end])
+
+  const goTo = (addr: number) => {
+    const aligned = (addr & ~(ROW_BYTES - 1)) >>> 0
+    const r = regions.find((x) => aligned >= x.start && aligned < Math.max(x.end, x.start + 256))
+    const v: View = r ? regionView(r.name)! : { name: 'address', start: Math.max(0, aligned - 2048), end: Math.min(0x100000000, aligned + 2048) }
+    setView(v)
+    requestAnimationFrame(() => virtual.scrollToIndex(Math.floor((aligned - v.start) / ROW_BYTES), { align: 'center' }))
+  }
+
+  useEffect(() => {
+    if (jump) goTo(jump.addr)
+    // only when a new jump is requested
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jump?.nonce])
+
+  const search = () => {
+    const a = parseAddress(query, symbols)
+    setBad(a === null)
+    if (a !== null) goTo(a)
+  }
+
+  const pointers = useMemo(() => {
+    const m = new Map<number, { label: string; tone: 'blue' | 'green' | 'purple' }[]>()
+    const add = (addr: number | null, label: string, tone: 'blue' | 'green' | 'purple') => {
+      if (addr === null) return
+      const row = (addr & ~(ROW_BYTES - 1)) >>> 0
+      m.set(row, [...(m.get(row) ?? []), { label, tone }])
+    }
+    add(pc, 'PC', 'blue')
+    add(sp, 'SP', 'green')
+    add(brk, 'BRK', 'purple')
+    return m
+  }, [pc, sp, brk])
+
+  const byteAt = (addr: number) => {
+    const w = words.get(addr & ~3)
+    return w === undefined ? undefined : (w >>> (8 * (addr & 3))) & 0xff
+  }
+  const accessed = (addr: number, size: number) =>
+    access && addr < access.addr + access.size && access.addr < addr + size ? (access.write ? 'flash-write' : 'flash-read') : ''
+
+  const cellsPerRow = unit === 'word' ? 4 : 16
+  const cellBytes = unit === 'word' ? 4 : 1
+  const fmtWord = (w: number) => format === 'hex' ? hex8(w) : format === 'dec' ? String(w | 0)
+    : [0, 1, 2, 3].map((k) => ascii((w >>> (8 * k)) & 0xff)).join('')
+  const fmtByte = (b: number) => format === 'hex' ? hex2(b) : format === 'dec' ? String(b) : ascii(b)
+  const gridCols = unit === 'word'
+    ? 'grid-cols-[minmax(150px,auto)_repeat(4,minmax(88px,1fr))_minmax(140px,auto)]'
+    : 'grid-cols-[minmax(150px,auto)_repeat(16,minmax(26px,1fr))_minmax(140px,auto)]'
+
+  const segments = (['code', 'data', 'heap', 'stack'] as const).map((n) => ({ n, v: regionView(n) }))
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-1.5">
+        <div className="flex gap-1" role="group" aria-label="Jump to segment">
+          {segments.map(({ n, v }) => (
+            <button key={n} type="button" disabled={!v} onClick={() => v && setView(v)}
+                    className={cn('h-6 rounded-md px-2 text-xs font-medium capitalize ring-1 ring-inset transition-colors disabled:opacity-40',
+                      view.name === n ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-600 ring-slate-200 hover:ring-slate-300')}>
+              {n}
+              {v && <span className={cn('num ml-1.5 text-2xs', view.name === n ? 'text-slate-300' : 'text-slate-400')}>{shortHex(v.start)}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()}
+                 placeholder="0x10000040 or label" aria-label="Go to address or label"
+                 className={cn('control num w-48 pl-7', bad && 'border-red-400')} />
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <Segmented label="Cell size" value={unit} onChange={setUnit}
+                     options={[{ value: 'word', label: 'Word' }, { value: 'byte', label: 'Byte' }]} />
+          <Segmented label="Display format" value={format} onChange={setFormat}
+                     options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'ascii', label: 'ASCII' }]} />
+        </div>
+      </div>
+      <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-1 text-2xs text-slate-500">
+        <span className="font-medium text-slate-700 capitalize">{view.name}</span>
+        <span className="num">{shortHex(view.start)} – {shortHex(view.end - 1)}</span>
+        <span className="num">({(view.end - view.start).toLocaleString()} bytes)</span>
+        <span className="ml-auto flex items-center gap-3">
+          <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-blue-200" />read this cycle</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-green-200" />written this cycle</span>
+        </span>
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto scroll-thin">
+        <div className={cn('sticky top-0 z-10 grid min-w-max', gridCols)}>
+          <div className={cn(th, 'flex items-center')}>Address</div>
+          {Array.from({ length: cellsPerRow }, (_, i) => (
+            <div key={i} className={cn(th, 'num flex items-center justify-end')}>+{(i * cellBytes).toString(16).toUpperCase()}</div>
+          ))}
+          <div className={cn(th, 'flex items-center')}>ASCII</div>
+        </div>
+        <div className="relative min-w-max" style={{ height: virtual.getTotalSize() }}>
+          {items.map((it) => {
+            const row = (view.start + it.index * ROW_BYTES) >>> 0
+            const ptr = pointers.get(row)
+            const bytes = Array.from({ length: ROW_BYTES }, (_, k) => byteAt(row + k))
+            return (
+              <div key={row} className={cn('absolute inset-x-0 grid items-center border-b border-slate-100 text-xs', gridCols, ptr && 'bg-slate-50')}
+                   style={{ top: it.start, height: it.size }}>
+                <div className="flex items-center gap-1.5 px-2">
+                  <span className="num text-slate-500">{hex8(row)}</span>
+                  {ptr?.map((p) => <Pill key={p.label} tone={p.tone}>{p.label}</Pill>)}
+                </div>
+                {Array.from({ length: cellsPerRow }, (_, c) => {
+                  const addr = row + c * cellBytes
+                  const flash = accessed(addr, cellBytes)
+                  let text = '········'.slice(0, unit === 'word' ? 8 : 2)
+                  let zero = true
+                  if (unit === 'word') {
+                    const w = words.get(addr)
+                    if (w !== undefined) { text = fmtWord(w); zero = w === 0 }
+                  } else {
+                    const b = bytes[c]
+                    if (b !== undefined) { text = fmtByte(b); zero = b === 0 }
+                  }
+                  return (
+                    <div key={flash ? `${c}-${cycle}` : c}
+                         className={cn('num px-2 text-right', zero ? 'text-slate-400' : 'text-slate-800', flash)}>
+                      {text}
+                    </div>
+                  )
+                })}
+                <div className="num px-2 tracking-wider text-slate-500">
+                  {bytes.map((b) => (b === undefined ? ' ' : ascii(b))).join('')}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}

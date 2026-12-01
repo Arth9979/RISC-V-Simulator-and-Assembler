@@ -85,6 +85,31 @@ export interface Forward {
   value: number
 }
 
+export type EventKind = 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'kill' | 'exit' | 'breakpoint'
+
+export interface SimEvent {
+  cycle: number
+  pid: number
+  kind: EventKind
+  text: string
+  addr?: number
+}
+
+export interface MemAccess {
+  write: boolean
+  addr: number
+  size: number
+  value: number
+}
+
+export interface PredictorUpdate {
+  index: number
+  pc: number
+  hit: boolean
+  taken: boolean
+  mispredicted: boolean
+}
+
 export interface Cycle {
   cycle: number
   pid: number
@@ -93,7 +118,9 @@ export interface Cycle {
   stalled: boolean
   flushed: boolean
   forwards: Forward[]
-  events: string[]
+  mem?: MemAccess
+  bp?: PredictorUpdate
+  events: SimEvent[]
 }
 
 export interface StepResult {
@@ -107,6 +134,7 @@ export interface Stats {
   instructions: number
   cpi: number
   alu: number
+  mulDiv: number
   loads: number
   stores: number
   branches: number
@@ -115,6 +143,11 @@ export interface Stats {
   system: number
   dataHazards: number
   dataStallCycles: number
+  loadUseStalls: number
+  rawStalls: number
+  forwardExMem: number
+  forwardMemWbEx: number
+  forwardMemWbMem: number
   mispredictions: number
   controlStallCycles: number
   vmStallCycles: number
@@ -165,16 +198,61 @@ export interface PredictorState {
   entries: { valid: boolean; pc: number; target: number; counter: number }[]
 }
 
+export interface Frame {
+  allocated: boolean
+  pid?: number
+  vpn?: number
+  loadSeq?: number
+  lastUse?: number
+  dirty?: boolean
+  referenced?: boolean
+}
+
+export interface TlbEntry {
+  valid: boolean
+  pid?: number
+  vpn?: number
+  frame?: number
+  stamp?: number
+  loadSeq?: number
+}
+
+export interface Region {
+  name: 'code' | 'data' | 'heap' | 'stack' | string
+  start: number
+  end: number
+  read: boolean
+  write: boolean
+  exec: boolean
+}
+
+export interface PageEntry {
+  vpn: number
+  present: boolean
+  frame: number
+  read: boolean
+  write: boolean
+  exec: boolean
+  dirty: boolean
+  referenced: boolean
+}
+
+export interface VmProcess {
+  pid: number
+  name: string
+  heapStart: number
+  heapBreak: number
+  regions: Region[]
+  pages: PageEntry[]
+}
+
 export interface VmDetail {
   pageSize: number
-  frames: { allocated: boolean; pid?: number; vpn?: number; dirty?: boolean; referenced?: boolean }[]
-  tlb: { valid: boolean; pid?: number; vpn?: number; frame?: number }[]
-  processes: {
-    pid: number
-    heapBreak: number
-    regions: { name: string; start: number; end: number; read: boolean; write: boolean; exec: boolean }[]
-    pages: { vpn: number; present: boolean; frame: number; dirty: boolean; referenced: boolean }[]
-  }[]
+  policy: string
+  clockHand: number
+  frames: Frame[]
+  tlb: TlbEntry[]
+  processes: VmProcess[]
 }
 
 // Everything the panels show after a step, fetched in one round trip.
@@ -182,5 +260,5 @@ export interface Snapshot {
   state: MachineState
   predictor: PredictorState
   vm: VmDetail | null
-  events: { total: number; events: string[] }
+  events: { total: number; events: SimEvent[] }
 }
