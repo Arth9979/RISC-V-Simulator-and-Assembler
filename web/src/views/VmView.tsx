@@ -4,6 +4,7 @@ import { MemoryStick } from 'lucide-react'
 import { Button, cn, CountBadge, EmptyState, Pill, Section, Segmented, td, th } from '../ui/primitives'
 import { pidTone, REGION_TONE, TONE } from '../ui/semantics'
 import { shortHex } from '../format'
+import { Split } from '../ui/Split'
 import type { TlbEntry, VmDetail, VmStats } from '../sim/types'
 
 interface Props {
@@ -49,11 +50,13 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
         {stats && <span>dirty write-backs <span className={stats.writebacks ? 'text-tamber' : 'text-fg'}>{stats.writebacks.toLocaleString()}</span></span>}
         {exited && <span className="ml-auto text-tamber">Program exited: frames released; page table shown as at exit</span>}
       </div>
-      <div className="grid min-h-0 flex-1 gap-2 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Section title="Physical frames" actions={<CountBadge>{used} / {vm.frames.length} used</CountBadge>}>
+      <div className="min-h-0 flex-1">
+      <Split id="vm" orientation="vertical" initial={0.55} minFirst={140} minSecond={120}>
+      <Split id="vm-top" initial={0.6} minFirst={240} minSecond={220}>
+        <Section title="Physical frames" className="h-full" actions={<CountBadge>{used} / {vm.frames.length} used</CountBadge>}>
           <Frames vm={vm} prev={prevVm} regionOf={regionOf} />
         </Section>
-        <Section title="TLB" bodyClassName="flex flex-col"
+        <Section title="TLB" className="h-full" bodyClassName="flex flex-col"
                  actions={vm.tlb.length > 0 && (
                    <span className="num text-2xs text-fg-2">
                      <span className="text-tgreen">{stats?.tlbHits.toLocaleString() ?? 0}</span> hits ·{' '}
@@ -63,8 +66,10 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
                  )}>
           <Tlb entries={vm.tlb} prev={prevVm?.tlb} pageSize={vm.pageSize} />
         </Section>
+      </Split>
+        <PageTable vm={vm} regionOf={regionOf} />
+      </Split>
       </div>
-      <PageTable vm={vm} regionOf={regionOf} />
     </div>
   )
 }
@@ -172,7 +177,7 @@ function PageTable({ vm, regionOf }: { vm: VmDetail; regionOf: (pid: number, vpn
   const scroller = useRef<HTMLDivElement>(null)
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => 26, overscan: 12 })
   return (
-    <Section title="Page table" className="min-h-56 flex-1" bodyClassName="flex flex-col overflow-hidden"
+    <Section title="Page table" className="h-full" bodyClassName="flex flex-col overflow-hidden"
              actions={<>
                {vm.processes.length > 1 && (
                  <select className="control h-6" value={pid} onChange={(e) => setPid(Number(e.target.value))} aria-label="Process">

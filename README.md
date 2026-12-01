@@ -32,6 +32,20 @@ The web app is a dark, high-density workbench, with a light theme available as a
   - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
   - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
+More features:
+- **Resizable panels:** drag the gaps between panels to resize them, or use the arrow keys on a focused gap; double-click a gap to reset. Sizes are remembered.
+- **Pipeline history:** the timing diagram keeps up to 2,000 recorded cycles (a Run records its last 256). Scroll left for earlier cycles; the matching instructions scroll into view with them.
+- **Breakpoints:** click left of a line number, or press F9, to set one; Run and Animate pause when that instruction is fetched.
+- **Files:** open and save `.asm` files with Ctrl+O and Ctrl+S. Before an example or a file replaces unsaved edits, the app asks first.
+- **Register links:** a register holding an address links to it in Memory.
+- **Keyboard shortcuts** (press `?` for the full list):
+  - F10 to step;
+  - F5 to run or pause;
+  - F6 to animate;
+  - Shift+F5 to reset;
+  - Alt+1–5 to switch pages;
+  - Ctrl+B to toggle the sidebar.
+
 Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory and forwarding, teal write-back, red flushes, faults and kills.
 
 It is built with React, TypeScript, Tailwind CSS, Radix UI and CodeMirror. Building it needs the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) and Node.js 20.19+:
