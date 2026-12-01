@@ -6,7 +6,7 @@ An RV32IM toolchain for learning computer architecture:
 - **`rvsim`**: a simulator with two CPU models, a 5-stage pipeline (forwarding, hazard detection, branch prediction) and a single-cycle CPU. It also has optional virtual memory (demand paging, TLB, FIFO/LRU/Clock/Optimal replacement) and runs several programs as processes.
 - **`vmsim`**: drives the virtual memory manager without a CPU, for policy experiments.
 
-The simulator core is a library (`src/`) with no global state and no file or console I/O. The command-line tools sit on top of it, and a future GUI (planned as a web app with the core compiled to WebAssembly) will too.
+The simulator core is a library (`src/`) with no global state and no file or console I/O. The command-line tools sit on top of it, and so does the **web app** (`web/`), which runs the same core compiled to WebAssembly entirely in the browser.
 
 ## Building
 
@@ -18,6 +18,22 @@ cmake --build build
 ```
 
 On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`). MinGW builds link the C++ runtime statically, so the programs run regardless of which runtime DLLs are on `PATH`.
+
+## Web app
+
+The web app has an editor with live error checking, Step / Animate / Run controls, and a view of the five pipeline stages with stalls, flushes and forwarding. It also shows a pipeline diagram, the registers, memory, statistics, the branch predictor and virtual memory (frames, TLB, page tables). You can choose every setting the command-line simulator offers.
+
+Building it needs the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) and Node.js 20.19+:
+
+```bash
+cd web
+npm install
+npm run wasm      # compile the C++ core to web/src/generated/rvsim.mjs (rerun after changing src/)
+npm run dev       # development server at http://localhost:5173
+npm run build     # static site in web/dist
+```
+
+The simulator runs in a Web Worker, so long runs never freeze the page. `tests/test_wasm.mjs` checks that the WebAssembly build gives exactly the same results as the native `rvsim`.
 
 ## Usage
 
@@ -141,6 +157,7 @@ python3 tests/fuzz.py -n 200 --vm     # random programs vs. a Python RV32IM mode
 python3 tests/fuzz.py -n 100 --multi  # random programs running concurrently as processes
 python3 tests/test_vmm.py             # replacement policies and TLB vs. independent Python models
 python3 tools/vm_benchmark.py         # page-replacement comparison on generated workloads
+node tests/test_wasm.mjs build/rvsim  # the WebAssembly module vs. the native simulator (after npm run wasm)
 ```
 
 `run_tests.py` covers:
@@ -163,7 +180,9 @@ src/
   report.*       state and per-cycle JSON
   cli/           rvasm, rvsim
   tools/         vmsim
-examples/        sample .mc programs
+  wasm/          JavaScript bindings (Emscripten embind)
+web/             React + TypeScript frontend (Vite)
+examples/        sample programs (.asm, also offered in the web app) and .mc files
 tests/           regression tests, fuzzer, test programs
 tools/           vm_benchmark.py
 ```

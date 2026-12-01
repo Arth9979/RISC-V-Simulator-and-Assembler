@@ -3,57 +3,11 @@
 #include <cstdio>
 #include <sstream>
 
+#include "json.hpp"
+
 namespace rv {
 
 namespace {
-
-// Minimal JSON writer: the caller emits keys and values in order; commas are handled here.
-class Json {
-public:
-    Json &beginObject() { sep(); os_ << '{'; first_.push_back(true); return *this; }
-    Json &endObject() { os_ << '}'; first_.pop_back(); return *this; }
-    Json &beginArray() { sep(); os_ << '['; first_.push_back(true); return *this; }
-    Json &endArray() { os_ << ']'; first_.pop_back(); return *this; }
-    Json &key(const char *k) { sep(); str(k); os_ << ':'; afterKey_ = true; return *this; }
-    Json &value(const std::string &s) { sep(); str(s); return *this; }
-    Json &value(const char *s) { return value(std::string(s)); }
-    Json &value(bool b) { sep(); os_ << (b ? "true" : "false"); return *this; }
-    Json &value(uint64_t v) { sep(); os_ << v; return *this; }
-    Json &value(uint32_t v) { return value(static_cast<uint64_t>(v)); }
-    Json &value(int v) { sep(); os_ << v; return *this; }
-    Json &value(double v) { sep(); char b[32]; std::snprintf(b, sizeof b, "%.4f", v); os_ << b; return *this; }
-    template <class T> Json &field(const char *k, const T &v) { key(k); return value(v); }
-    std::string str() const { return os_.str(); }
-
-private:
-    std::ostringstream os_;
-    std::vector<bool> first_;
-    bool afterKey_ = false;
-
-    void sep() {
-        if (afterKey_) { afterKey_ = false; return; }
-        if (!first_.empty()) {
-            if (!first_.back()) os_ << ',';
-            first_.back() = false;
-        }
-    }
-    void str(const std::string &s) {
-        os_ << '"';
-        for (unsigned char c : s) {
-            switch (c) {
-                case '"': os_ << "\\\""; break;
-                case '\\': os_ << "\\\\"; break;
-                case '\n': os_ << "\\n"; break;
-                case '\r': os_ << "\\r"; break;
-                case '\t': os_ << "\\t"; break;
-                default:
-                    if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); os_ << b; }
-                    else os_ << c;
-            }
-        }
-        os_ << '"';
-    }
-};
 
 const char *stageName(Stage s) {
     static const char *names[] = {"IF", "ID", "EX", "MEM", "WB"};
@@ -183,6 +137,78 @@ std::string cycleJson(const Machine &m) {
     for (const std::string &e : ci.events) j.value(e);
     j.endArray();
     j.endObject();
+    return j.str();
+}
+
+std::string listingJson(const Program &p) {
+    Json j;
+    j.beginObject().key("text").beginArray();
+    for (size_t i = 0; i < p.text.size(); i++) {
+        uint32_t pc = TEXT_BASE + 4 * static_cast<uint32_t>(i);
+        j.beginObject().field("pc", pc).field("word", p.text[i]).field("text", disassemble(decode(p.text[i]), pc));
+        if (i < p.source.size()) j.field("line", p.source[i].line).field("source", p.source[i].text);
+        j.endObject();
+    }
+    j.endArray();
+    j.key("symbols").beginObject();
+    for (const auto &s : p.symbols) j.field(s.first.c_str(), s.second);
+    j.endObject();
+    j.field("dataBytes", static_cast<uint64_t>(p.data.size()));
+    j.endObject();
+    return j.str();
+}
+
+std::string predictorJson(const Machine &m) {
+    const BranchPredictor &bp = m.predictor();
+    Json j;
+    j.beginObject()
+        .field("kind", bp.kind() == PredictorKind::Static ? "static" : bp.kind() == PredictorKind::OneBit ? "1bit" : "2bit")
+        .key("entries").beginArray();
+    for (const BranchPredictor::Entry &e : bp.entries())
+        j.beginObject().field("valid", e.valid).field("pc", e.pc).field("target", e.target)
+            .field("counter", static_cast<int>(e.counter)).endObject();
+    j.endArray().endObject();
+    return j.str();
+}
+
+std::string vmDetailJson(const Machine &m) {
+    const vmm::VMM &vm = m.vm();
+    Json j;
+    j.beginObject().field("pageSize", vm.pageSize());
+    j.key("frames").beginArray();
+    for (const vmm::Frame &f : vm.frames()) {
+        j.beginObject().field("allocated", f.allocated);
+        if (f.allocated) {
+            const vmm::Process &p = vm.process(f.pid);
+            auto it = p.pt.find(f.vpn);
+            j.field("pid", f.pid).field("vpn", f.vpn);
+            if (it != p.pt.end()) j.field("dirty", it->second.dirty).field("referenced", it->second.referenced);
+        }
+        j.endObject();
+    }
+    j.endArray();
+    j.key("tlb").beginArray();
+    for (const vmm::TlbEntry &e : vm.tlb()) {
+        j.beginObject().field("valid", e.valid);
+        if (e.valid) j.field("pid", e.pid).field("vpn", e.vpn).field("frame", e.frame);
+        j.endObject();
+    }
+    j.endArray();
+    j.key("processes").beginArray();
+    for (int pid : vm.pids()) {
+        const vmm::Process &p = vm.process(pid);
+        const std::map<uint32_t, vmm::PTE> &table = p.state == vmm::PROC_TERMINATED ? p.finalPt : p.pt;
+        j.beginObject().field("pid", pid).field("heapBreak", p.heapBreak).key("regions").beginArray();
+        for (const vmm::Region &r : p.regions)
+            j.beginObject().field("name", r.name).field("start", r.start).field("end", r.end)
+                .field("read", r.read).field("write", r.write).field("exec", r.exec).endObject();
+        j.endArray().key("pages").beginArray();
+        for (const auto &e : table)
+            j.beginObject().field("vpn", e.first).field("present", e.second.present).field("frame", e.second.frame)
+                .field("dirty", e.second.dirty).field("referenced", e.second.referenced).endObject();
+        j.endArray().endObject();
+    }
+    j.endArray().endObject();
     return j.str();
 }
 

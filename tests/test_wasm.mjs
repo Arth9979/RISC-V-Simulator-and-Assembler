@@ -1,0 +1,106 @@
+// The WebAssembly module must behave exactly like the native rvsim: same final state and statistics
+// for every test program in several CPU / memory configurations, and per-cycle stepping must reach the
+// same end as one long run.
+//
+//   node tests/test_wasm.mjs <path to native rvsim>
+//
+// Build the module first: emcmake cmake -S . -B build-wasm && cmake --build build-wasm
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const rvsim = process.argv[2];
+if (!rvsim) {
+  console.error("usage: node tests/test_wasm.mjs <rvsim executable>");
+  process.exit(2);
+}
+const createRvsim = (await import(new URL("../web/src/generated/rvsim.mjs", import.meta.url))).default;
+const Module = await createRvsim();
+
+const defaults = {
+  model: "pipelined", forwarding: true, predictor: "2bit", btbEntries: 16, virtualMemory: false,
+  pageSize: 256, frames: 16, tlbEntries: 4, policy: "lru", tlbPolicy: "lru", tlbFlush: false,
+  faultCycles: 200, writebackCycles: 100, walkCycles: 10, switchCycles: 50, quantum: 100,
+  stackBytes: 8192, heapMaxBytes: 262144, maxCycles: 10000000,
+};
+const configs = {
+  fwd: [{}, []],
+  nofwd: [{ forwarding: false }, ["--no-forwarding"]],
+  single: [{ model: "single-cycle" }, ["--single-cycle"]],
+  "vm-lru": [{ virtualMemory: true, frames: 3, pageSize: 64, tlbEntries: 2 }, ["--vm", "--frames", "3", "--page-size", "64", "--tlb", "2"]],
+  "vm-opt": [{ virtualMemory: true, frames: 2, pageSize: 64, policy: "opt" }, ["--vm", "--frames", "2", "--page-size", "64", "--policy", "opt"]],
+};
+
+function list(values) {
+  const l = new Module.StringList();
+  for (const v of values) l.push_back(v);
+  return l;
+}
+
+function wasmRun(sources, options, stepwise) {
+  const sim = new Module.Simulator();
+  try {
+    const loaded = JSON.parse(sim.load(list(sources), list(sources.map((_, i) => "p" + (i + 1))), { ...defaults, ...options }));
+    if (!loaded.ok) throw new Error("load failed: " + JSON.stringify(loaded.errors));
+    let status = "running";
+    while (status === "running") status = JSON.parse(stepwise ? sim.step(7) : sim.run(1e9)).status;
+    return JSON.parse(sim.state(false));
+  } finally {
+    sim.delete();
+  }
+}
+
+function nativeRun(paths, flags, scratch) {
+  const out = join(scratch, "state.json");
+  execFileSync(rvsim, ["-q", "--json", out, ...flags, ...paths]);
+  return JSON.parse(readFileSync(out, "utf8"));
+}
+
+function compare(a, b) {
+  const errors = [];
+  if (a.status !== b.status) errors.push(`status ${a.status} vs ${b.status}`);
+  for (const k of Object.keys(b.stats)) if (k !== "cpi" && a.stats[k] !== b.stats[k]) errors.push(`stats.${k} ${a.stats[k]} vs ${b.stats[k]}`);
+  b.processes.forEach((p, i) => {
+    const q = a.processes[i];
+    if (JSON.stringify(q.registers) !== JSON.stringify(p.registers)) errors.push(`pid ${p.pid} registers differ`);
+    if (JSON.stringify(q.memory) !== JSON.stringify(p.memory)) errors.push(`pid ${p.pid} memory differs`);
+    if (q.reason !== p.reason || q.exitCode !== p.exitCode || q.console !== p.console) errors.push(`pid ${p.pid} exit/console differ`);
+  });
+  return errors;
+}
+
+const scratch = mkdtempSync(join(tmpdir(), "rv-wasm-"));
+let passed = 0, failed = 0;
+function report(name, errors) {
+  if (errors.length) { failed++; console.log(`  FAIL  ${name}\n        ${errors.join("\n        ")}`); }
+  else { passed++; console.log(`  PASS  ${name}`); }
+}
+
+try {
+  const cases = readdirSync(join(root, "tests", "programs")).filter((f) => f.endsWith(".asm") && f !== "encodings.asm")
+    .map((f) => [f, [join(root, "tests", "programs", f)]]);
+  cases.push(["two processes", ["iso_a", "iso_b"].map((p) => join(root, "tests", "vm_programs", p + ".asm"))]);
+  for (const [name, paths] of cases) {
+    const sources = paths.map((p) => readFileSync(p, "utf8"));
+    for (const [mode, [options, flags]] of Object.entries(configs)) {
+      const native = nativeRun(paths, flags, scratch);
+      report(`${name} [${mode}]`, compare(wasmRun(sources, options, false), native));
+    }
+    report(`${name} [stepwise]`, compare(wasmRun(sources, {}, true), nativeRun(paths, [], scratch)));
+  }
+
+  const sim = new Module.Simulator();
+  const asm = JSON.parse(sim.assemble(".text\naddi x1, x0, 1\nfoo x2\n"));
+  report("assemble reports errors with line numbers",
+    !asm.ok && asm.errors.length === 1 && asm.errors[0].line === 3 ? [] : [JSON.stringify(asm)]);
+  const good = JSON.parse(sim.assemble(".text\nstart: li a0, 5\nj start\n"));
+  report("assemble returns a listing", good.ok && good.listing.text.length === 2 && good.listing.symbols.start === 0 ? [] : [JSON.stringify(good)]);
+  sim.delete();
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

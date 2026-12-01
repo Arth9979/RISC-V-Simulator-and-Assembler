@@ -1,0 +1,226 @@
+// JavaScript interface to the simulator core (Emscripten / embind).
+//
+//   const sim = new Module.Simulator();
+//   sim.assemble(source)                    -> {ok, errors: [{line, message}], listing}
+//   sim.load([sources], [names], options)   -> {ok, errors: [{file, line, message}]}
+//   sim.step(n)                             -> {status, cycles: [cycle, ...]}   (the last <= 256 cycles)
+//   sim.run(maxSteps)                       -> {status, cycles}
+//   sim.state(includeEvents)                -> the same JSON as `rvsim --json`
+//   sim.memory(pid, addr, words)            -> [word, ...]
+//   sim.events(start, max)                  -> {total, events: [...]}
+//   sim.predictor(), sim.vm(), sim.listing(pid)
+//
+// Every method returns a JSON string; the caller parses it. Options are a plain object whose fields
+// mirror the rvsim command-line options (see Options below).
+#include <emscripten/bind.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../assembler.hpp"
+#include "../json.hpp"
+#include "../machine.hpp"
+#include "../report.hpp"
+
+using namespace rv;
+
+namespace {
+
+struct Options {
+    std::string model = "pipelined";      // "pipelined" | "single-cycle"
+    bool forwarding = true;
+    std::string predictor = "2bit";       // "static" | "1bit" | "2bit"
+    unsigned btbEntries = 16;
+    bool virtualMemory = false;
+    unsigned pageSize = 256;
+    unsigned frames = 16;
+    unsigned tlbEntries = 4;
+    std::string policy = "lru";           // "fifo" | "lru" | "clock" | "opt"
+    std::string tlbPolicy = "lru";
+    bool tlbFlush = false;
+    unsigned faultCycles = 200, writebackCycles = 100, walkCycles = 10, switchCycles = 50;
+    unsigned quantum = 100;
+    unsigned stackBytes = 8192;
+    unsigned heapMaxBytes = 262144;
+    double maxCycles = 10000000;
+};
+
+const unsigned kCycleHistory = 256;   // cycle records returned by one step()/run() call
+
+std::string errorJson(const std::string &message) {
+    Json j;
+    j.beginObject().field("ok", false).key("errors").beginArray()
+        .beginObject().field("file", "").field("line", 0).field("message", message).endObject()
+        .endArray().endObject();
+    return j.str();
+}
+
+class Simulator {
+public:
+    std::string assemble(const std::string &source) const {
+        AssembleResult r = rv::assemble(source, "program.asm");
+        Json j;
+        j.beginObject().field("ok", r.ok()).key("errors").beginArray();
+        for (const Diagnostic &d : r.errors) j.beginObject().field("line", d.line).field("message", d.message).endObject();
+        j.endArray();
+        if (r.ok()) j.key("listing").raw(listingJson(r.program));
+        j.endObject();
+        return j.str();
+    }
+
+    std::string load(const std::vector<std::string> &sources, const std::vector<std::string> &names, const Options &o) {
+        machine_.reset();
+        std::vector<Program> programs;
+        Json j;
+        bool ok = true;
+        j.beginObject().key("errors").beginArray();
+        for (size_t i = 0; i < sources.size(); i++) {
+            std::string name = i < names.size() ? names[i] : "program" + std::to_string(i + 1);
+            AssembleResult r = rv::assemble(sources[i], name);
+            for (const Diagnostic &d : r.errors) j.beginObject().field("file", name).field("line", d.line).field("message", d.message).endObject();
+            if (!r.ok()) { ok = false; continue; }
+            r.program.name = name;
+            programs.push_back(std::move(r.program));
+        }
+        MachineConfig cfg;
+        std::string err;
+        if (ok && !configure(o, cfg, err)) { ok = false; j.beginObject().field("file", "").field("line", 0).field("message", err).endObject(); }
+        if (ok) {
+            std::unique_ptr<Machine> m(new Machine(cfg));
+            if (!m->load(programs, err)) {
+                ok = false;
+                j.beginObject().field("file", "").field("line", 0).field("message", err).endObject();
+            } else {
+                machine_ = std::move(m);
+            }
+        }
+        j.endArray().field("ok", ok).endObject();
+        return j.str();
+    }
+
+    std::string step(unsigned n) { return advance(n); }
+
+    std::string run(double maxSteps) { return advance(maxSteps < 1 ? 1 : static_cast<uint64_t>(maxSteps)); }
+
+    std::string state(bool includeEvents) const {
+        if (!machine_) return errorJson("no program loaded");
+        return stateJson(*machine_, defaultMemoryRanges(), includeEvents);
+    }
+
+    std::string memory(int pid, unsigned addr, unsigned words) const {
+        if (!machine_) return "[]";
+        Json j;
+        j.beginArray();
+        for (unsigned i = 0; i < words && i < 65536; i++) j.value(machine_->readWord(pid, addr + 4 * i));
+        j.endArray();
+        return j.str();
+    }
+
+    // Kernel event log entries [start, start + max), and the total count.
+    std::string events(unsigned start, unsigned max) const {
+        Json j;
+        j.beginObject();
+        if (!machine_) { j.field("total", 0).key("events").beginArray().endArray().endObject(); return j.str(); }
+        const std::vector<std::string> &log = machine_->eventLog();
+        j.field("total", static_cast<uint64_t>(log.size())).key("events").beginArray();
+        for (size_t i = start; i < log.size() && i < static_cast<size_t>(start) + max; i++) j.value(log[i]);
+        j.endArray().endObject();
+        return j.str();
+    }
+
+    std::string predictor() const { return machine_ ? predictorJson(*machine_) : "null"; }
+    std::string vm() const { return machine_ ? vmDetailJson(*machine_) : "null"; }
+    std::string listing(int pid) const { return machine_ ? listingJson(machine_->program(pid)) : "null"; }
+
+private:
+    std::unique_ptr<Machine> machine_;
+
+    std::string advance(uint64_t n) {
+        if (!machine_) return errorJson("no program loaded");
+        // Short steps report every cycle (for the pipeline view); long runs only the final one.
+        const bool everyCycle = n <= kCycleHistory;
+        std::vector<std::string> cycles;
+        Status st = machine_->status();
+        uint64_t done = 0;
+        for (; done < n; done++) {
+            if (done > 0 && st != Status::Running) break;
+            st = machine_->step();
+            if (everyCycle) cycles.push_back(cycleJson(*machine_));
+            if (st != Status::Running) { done++; break; }
+        }
+        if (!everyCycle && machine_->stats().cycles > 0) cycles.push_back(cycleJson(*machine_));
+        Json j;
+        j.beginObject().field("status", statusName(st)).field("cycle", machine_->stats().cycles).key("cycles").beginArray();
+        for (const std::string &c : cycles) j.raw(c);
+        j.endArray().endObject();
+        return j.str();
+    }
+
+    static bool configure(const Options &o, MachineConfig &c, std::string &err) {
+        if (o.model == "pipelined") c.model = CpuModel::Pipelined;
+        else if (o.model == "single-cycle") c.model = CpuModel::SingleCycle;
+        else { err = "unknown CPU model '" + o.model + "'"; return false; }
+        c.forwarding = o.forwarding;
+        if (o.predictor == "static") c.predictor = PredictorKind::Static;
+        else if (o.predictor == "1bit") c.predictor = PredictorKind::OneBit;
+        else if (o.predictor == "2bit") c.predictor = PredictorKind::TwoBit;
+        else { err = "unknown predictor '" + o.predictor + "'"; return false; }
+        c.btbEntries = o.btbEntries;
+        c.virtualMemory = o.virtualMemory;
+        c.vm.pageSize = o.pageSize;
+        c.vm.numFrames = o.frames;
+        c.vm.tlbEntries = o.tlbEntries;
+        if (!vmm::parsePolicy(o.policy, c.vm.policy)) { err = "unknown replacement policy '" + o.policy + "'"; return false; }
+        c.vm.tlbPolicy = o.tlbPolicy == "fifo" ? vmm::TLB_FIFO : vmm::TLB_LRU;
+        c.vm.tlbFlushOnSwitch = o.tlbFlush;
+        c.vm.faultCycles = o.faultCycles;
+        c.vm.writebackCycles = o.writebackCycles;
+        c.vm.tlbMissCycles = o.walkCycles;
+        c.vm.switchCycles = o.switchCycles;
+        c.vm.quantum = o.quantum;
+        c.vm.stackBytes = o.stackBytes;
+        c.vm.heapMaxBytes = o.heapMaxBytes;
+        c.maxCycles = o.maxCycles < 1 ? 1 : static_cast<uint64_t>(o.maxCycles);
+        return true;
+    }
+};
+
+}  // namespace
+
+EMSCRIPTEN_BINDINGS(rvsim) {
+    using namespace emscripten;
+    register_vector<std::string>("StringList");
+    value_object<Options>("Options")
+        .field("model", &Options::model)
+        .field("forwarding", &Options::forwarding)
+        .field("predictor", &Options::predictor)
+        .field("btbEntries", &Options::btbEntries)
+        .field("virtualMemory", &Options::virtualMemory)
+        .field("pageSize", &Options::pageSize)
+        .field("frames", &Options::frames)
+        .field("tlbEntries", &Options::tlbEntries)
+        .field("policy", &Options::policy)
+        .field("tlbPolicy", &Options::tlbPolicy)
+        .field("tlbFlush", &Options::tlbFlush)
+        .field("faultCycles", &Options::faultCycles)
+        .field("writebackCycles", &Options::writebackCycles)
+        .field("walkCycles", &Options::walkCycles)
+        .field("switchCycles", &Options::switchCycles)
+        .field("quantum", &Options::quantum)
+        .field("stackBytes", &Options::stackBytes)
+        .field("heapMaxBytes", &Options::heapMaxBytes)
+        .field("maxCycles", &Options::maxCycles);
+    class_<Simulator>("Simulator")
+        .constructor<>()
+        .function("assemble", &Simulator::assemble)
+        .function("load", &Simulator::load)
+        .function("step", &Simulator::step)
+        .function("run", &Simulator::run)
+        .function("state", &Simulator::state)
+        .function("memory", &Simulator::memory)
+        .function("events", &Simulator::events)
+        .function("predictor", &Simulator::predictor)
+        .function("vm", &Simulator::vm)
+        .function("listing", &Simulator::listing);
+}
