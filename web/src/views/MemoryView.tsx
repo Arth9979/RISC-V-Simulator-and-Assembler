@@ -29,7 +29,7 @@ const hex2 = (b: number) => b.toString(16).padStart(2, '0')
 const hex8 = (w: number) => (w >>> 0).toString(16).padStart(8, '0')
 const ascii = (b: number) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '·')
 
-export function MemoryTab({ fetch, regions, symbols, pc, sp, brk, access, cycle, version, jump }: Props) {
+export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle, version, jump }: Props) {
   const regionView = (name: string): View | null => {
     const r = regions.find((x) => x.name === name)
     if (!r) return null
@@ -123,22 +123,22 @@ export function MemoryTab({ fetch, regions, symbols, pc, sp, brk, access, cycle,
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
         <div className="flex gap-1" role="group" aria-label="Jump to segment">
           {segments.map(({ n, v }) => (
             <button key={n} type="button" disabled={!v} onClick={() => v && setView(v)}
-                    className={cn('h-6 rounded-md px-2 text-xs font-medium capitalize ring-1 ring-inset transition-colors disabled:opacity-40',
-                      view.name === n ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-600 ring-slate-200 hover:ring-slate-300')}>
+                    className={cn('h-6 rounded border px-2 text-xs font-medium capitalize transition-colors disabled:opacity-35',
+                      view.name === n ? 'border-line-strong bg-hover text-fg' : 'border-line bg-elevated text-fg-2 hover:text-fg')}>
               {n}
-              {v && <span className={cn('num ml-1.5 text-2xs', view.name === n ? 'text-slate-300' : 'text-slate-400')}>{shortHex(v.start)}</span>}
+              {v && <span className={cn('num ml-1.5 text-2xs', 'text-fg-3')}>{shortHex(v.start)}</span>}
             </button>
           ))}
         </div>
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
           <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()}
                  placeholder="0x10000040 or label" aria-label="Go to address or label"
-                 className={cn('control num w-48 pl-7', bad && 'border-red-400')} />
+                 className={cn('control num w-48 pl-7', bad && 'border-tred')} />
         </div>
         <div className="ml-auto flex items-center gap-2">
           <Segmented label="Cell size" value={unit} onChange={setUnit}
@@ -147,13 +147,13 @@ export function MemoryTab({ fetch, regions, symbols, pc, sp, brk, access, cycle,
                      options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'ascii', label: 'ASCII' }]} />
         </div>
       </div>
-      <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-1 text-2xs text-slate-500">
-        <span className="font-medium text-slate-700 capitalize">{view.name}</span>
+      <div className="flex items-center gap-2 border-b border-line-subtle px-3 py-1 text-2xs text-fg-3">
+        <span className="font-medium text-fg-2 capitalize">{view.name}</span>
         <span className="num">{shortHex(view.start)} – {shortHex(view.end - 1)}</span>
         <span className="num">({(view.end - view.start).toLocaleString()} bytes)</span>
         <span className="ml-auto flex items-center gap-3">
-          <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-blue-200" />read this cycle</span>
-          <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-green-200" />written this cycle</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-tblue" />read this cycle</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-tgreen" />written this cycle</span>
         </span>
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto scroll-thin">
@@ -170,10 +170,10 @@ export function MemoryTab({ fetch, regions, symbols, pc, sp, brk, access, cycle,
             const ptr = pointers.get(row)
             const bytes = Array.from({ length: ROW_BYTES }, (_, k) => byteAt(row + k))
             return (
-              <div key={row} className={cn('absolute inset-x-0 grid items-center border-b border-slate-100 text-xs', gridCols, ptr && 'bg-slate-50')}
+              <div key={row} className={cn('absolute inset-x-0 grid items-center border-b border-line-subtle text-xs', gridCols, ptr && 'bg-elevated')}
                    style={{ top: it.start, height: it.size }}>
                 <div className="flex items-center gap-1.5 px-2">
-                  <span className="num text-slate-500">{hex8(row)}</span>
+                  <span className="num text-fg-3">{hex8(row)}</span>
                   {ptr?.map((p) => <Pill key={p.label} tone={p.tone}>{p.label}</Pill>)}
                 </div>
                 {Array.from({ length: cellsPerRow }, (_, c) => {
@@ -190,12 +190,12 @@ export function MemoryTab({ fetch, regions, symbols, pc, sp, brk, access, cycle,
                   }
                   return (
                     <div key={flash ? `${c}-${cycle}` : c}
-                         className={cn('num px-2 text-right', zero ? 'text-slate-400' : 'text-slate-800', flash)}>
+                         className={cn('num px-2 text-right', zero ? 'text-fg-3' : 'text-fg', flash)}>
                       {text}
                     </div>
                   )
                 })}
-                <div className="num px-2 tracking-wider text-slate-500">
+                <div className="num px-2 tracking-wider text-fg-3">
                   {bytes.map((b) => (b === undefined ? ' ' : ascii(b))).join('')}
                 </div>
               </div>

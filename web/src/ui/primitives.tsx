@@ -1,9 +1,10 @@
 import type { ComponentProps, ReactNode } from 'react'
 import clsx from 'clsx'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
 import * as SwitchPrimitive from '@radix-ui/react-switch'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
-import type { LucideIcon } from 'lucide-react'
+import { X, type LucideIcon } from 'lucide-react'
 import { TONE, type Tone } from './semantics'
 
 export const cn = clsx
@@ -20,12 +21,12 @@ export function Button({ variant = 'default', icon: Icon, size = 'md', className
     <button
       type="button"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors select-none',
-        'disabled:pointer-events-none disabled:opacity-40',
+        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded font-medium whitespace-nowrap transition-colors select-none',
+        'disabled:pointer-events-none disabled:opacity-35',
         size === 'md' ? 'h-7 px-2.5 text-[13px]' : 'h-6 px-2 text-xs',
-        variant === 'primary' && 'bg-slate-900 text-white shadow-xs hover:bg-slate-800',
-        variant === 'default' && 'border border-slate-200 bg-white text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50',
-        variant === 'ghost' && 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+        variant === 'primary' && 'bg-accent text-accent-fg hover:opacity-90',
+        variant === 'default' && 'border border-line bg-elevated text-fg hover:border-line-strong hover:bg-hover',
+        variant === 'ghost' && 'text-fg-2 hover:bg-hover hover:text-fg',
         className,
       )}
       {...rest}
@@ -36,20 +37,23 @@ export function Button({ variant = 'default', icon: Icon, size = 'md', className
   )
 }
 
-// ---------------------------------------------------------------- panels
-interface PanelProps {
-  title: ReactNode
-  actions?: ReactNode
-  children: ReactNode
-  className?: string
-  bodyClassName?: string
+export function IconButton({ icon: Icon, label, className, ...rest }: ComponentProps<'button'> & { icon: LucideIcon; label: string }) {
+  return (
+    <button type="button" aria-label={label} title={label}
+            className={cn('inline-flex size-7 shrink-0 items-center justify-center rounded text-fg-2 transition-colors hover:bg-hover hover:text-fg', className)}
+            {...rest}>
+      <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+    </button>
+  )
 }
 
-export function Panel({ title, actions, children, className, bodyClassName }: PanelProps) {
+// ---------------------------------------------------------------- section with a header
+export function Section({ title, actions, children, className, bodyClassName }:
+  { title: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string }) {
   return (
-    <section className={cn('flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white', className)}>
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-3">
-        <h2 className="text-xs font-semibold text-slate-700">{title}</h2>
+    <section className={cn('flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-line bg-surface', className)}>
+      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3">
+        <h3 className="text-xs font-medium text-fg-2">{title}</h3>
         {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
       </header>
       <div className={cn('min-h-0 flex-1 overflow-auto scroll-thin', bodyClassName)}>{children}</div>
@@ -61,19 +65,16 @@ export function Panel({ title, actions, children, className, bodyClassName }: Pa
 export function Pill({ tone = 'slate', children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
   return (
     <span title={title}
-          className={cn('inline-flex h-[18px] shrink-0 items-center gap-1 rounded px-1.5 text-2xs font-semibold whitespace-nowrap ring-1 ring-inset', TONE[tone].pill, className)}>
+          className={cn('inline-flex h-[18px] shrink-0 items-center gap-1 rounded px-1.5 text-2xs font-medium whitespace-nowrap ring-1 ring-inset', TONE[tone].pill, className)}>
       {children}
     </span>
   )
 }
 
-export function Dot({ tone }: { tone: Tone }) {
-  return <span className={cn('inline-block size-1.5 shrink-0 rounded-full', TONE[tone].dot)} aria-hidden />
-}
-
 export function CountBadge({ children, tone = 'slate' }: { children: ReactNode; tone?: Tone }) {
   return (
-    <span className={cn('num rounded px-1 text-2xs font-semibold', tone === 'slate' ? 'bg-slate-200/70 text-slate-600' : TONE[tone].pill)}>
+    <span className={cn('num inline-flex h-4 min-w-4 items-center justify-center rounded px-1 text-2xs font-medium',
+      tone === 'slate' ? 'bg-hover text-fg-2' : TONE[tone].pill)}>
       {children}
     </span>
   )
@@ -90,24 +91,13 @@ interface SegmentedProps<T extends string> {
 
 export function Segmented<T extends string>({ value, onChange, options, label, size = 'sm' }: SegmentedProps<T>) {
   return (
-    <ToggleGroup.Root
-      type="single"
-      value={value}
-      onValueChange={(v) => v && onChange(v as T)}
-      aria-label={label}
-      className="inline-flex shrink-0 rounded-md bg-slate-100 p-0.5 ring-1 ring-slate-200 ring-inset"
-    >
+    <ToggleGroup.Root type="single" value={value} onValueChange={(v) => v && onChange(v as T)} aria-label={label}
+                      className="inline-flex shrink-0 rounded border border-line bg-canvas p-px">
       {options.map((o) => (
-        <ToggleGroup.Item
-          key={o.value}
-          value={o.value}
-          title={o.title}
-          className={cn(
-            'rounded-[5px] font-medium whitespace-nowrap text-slate-500 transition-colors hover:text-slate-900',
+        <ToggleGroup.Item key={o.value} value={o.value} title={o.title}
+          className={cn('rounded-[3px] font-medium whitespace-nowrap text-fg-3 transition-colors hover:text-fg',
             size === 'sm' ? 'h-5 px-2 text-xs' : 'h-6 px-2.5 text-[13px]',
-            'data-[state=on]:bg-white data-[state=on]:text-slate-900 data-[state=on]:shadow-xs',
-          )}
-        >
+            'data-[state=on]:bg-hover data-[state=on]:text-fg')}>
           {o.label}
         </ToggleGroup.Item>
       ))}
@@ -118,14 +108,9 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
 // ---------------------------------------------------------------- switch
 export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <SwitchPrimitive.Root
-      checked={checked}
-      onCheckedChange={onChange}
-      disabled={disabled}
-      aria-label={label}
-      className="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full bg-slate-300 transition-colors disabled:opacity-40 data-[state=checked]:bg-slate-900"
-    >
-      <SwitchPrimitive.Thumb className="block size-3 translate-x-0.5 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-3.5" />
+    <SwitchPrimitive.Root checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label}
+      className="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border border-line bg-hover transition-colors disabled:opacity-35 data-[state=checked]:border-focus data-[state=checked]:bg-focus">
+      <SwitchPrimitive.Thumb className="block size-3 translate-x-px rounded-full bg-fg-2 transition-transform data-[state=checked]:translate-x-[13px] data-[state=checked]:bg-white" />
     </SwitchPrimitive.Root>
   )
 }
@@ -135,11 +120,11 @@ export const TooltipProvider = TooltipPrimitive.Provider
 
 export function Tip({ content, children }: { content: ReactNode; children: ReactNode }) {
   return (
-    <TooltipPrimitive.Root delayDuration={300}>
+    <TooltipPrimitive.Root delayDuration={350}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content sideOffset={6}
-          className="z-50 max-w-xs rounded-md bg-slate-900 px-2 py-1 text-xs text-white shadow-md">
+          className="z-50 max-w-xs rounded border border-line bg-elevated px-2 py-1 text-xs text-fg">
           {content}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
@@ -147,13 +132,36 @@ export function Tip({ content, children }: { content: ReactNode; children: React
   )
 }
 
-// ---------------------------------------------------------------- KPI card
+// ---------------------------------------------------------------- drawer (slide-over)
+export function Drawer({ open, onOpenChange, title, children, footer }:
+  { open: boolean; onOpenChange: (v: boolean) => void; title: string; children: ReactNode; footer?: ReactNode }) {
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/50" />
+        <DialogPrimitive.Content aria-describedby={undefined}
+          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[520px] flex-col border-l border-line bg-surface focus:outline-none">
+          <header className="flex h-11 shrink-0 items-center border-b border-line px-4">
+            <DialogPrimitive.Title className="text-[13px] font-semibold">{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Close asChild>
+              <IconButton icon={X} label="Close" className="ml-auto" />
+            </DialogPrimitive.Close>
+          </header>
+          <div className="min-h-0 flex-1 overflow-auto scroll-thin">{children}</div>
+          {footer}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  )
+}
+
+// ---------------------------------------------------------------- KPI
 export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone }) {
   return (
-    <div className="min-w-0 rounded-md border border-slate-200 bg-white px-3 py-2">
-      <div className="truncate text-2xs font-medium tracking-wide text-slate-500 uppercase">{label}</div>
-      <div className={cn('num mt-0.5 truncate text-lg leading-6 font-semibold', tone ? TONE[tone].text : 'text-slate-900')}>{value}</div>
-      {sub && <div className="num truncate text-2xs text-slate-500">{sub}</div>}
+    <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2">
+      <div className="truncate text-2xs text-fg-2">{label}</div>
+      <div className={cn('num mt-0.5 truncate text-lg leading-6 font-medium', tone ? TONE[tone].text : 'text-fg')}>{value}</div>
+      {sub && <div className="num truncate text-2xs text-fg-3">{sub}</div>}
     </div>
   )
 }
@@ -161,17 +169,15 @@ export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNo
 // ---------------------------------------------------------------- empty state
 export function EmptyState({ icon: Icon, title, children, action }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 px-6 py-8 text-center">
-      <div className="flex size-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50">
-        <Icon className="size-4 text-slate-500" strokeWidth={1.75} aria-hidden />
-      </div>
-      <div className="text-[13px] font-medium text-slate-800">{title}</div>
-      {children && <div className="max-w-sm text-xs leading-5 text-slate-500">{children}</div>}
-      {action && <div className="mt-1">{action}</div>}
+    <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+      <Icon className="size-5 text-fg-3" strokeWidth={1.5} aria-hidden />
+      <div className="text-[13px] font-medium text-fg">{title}</div>
+      {children && <div className="max-w-sm text-xs leading-5 text-fg-2">{children}</div>}
+      {action && <div className="mt-2">{action}</div>}
     </div>
   )
 }
 
 // ---------------------------------------------------------------- tables
-export const th = 'h-7 border-b border-slate-200 bg-slate-50 px-2 text-left text-2xs font-semibold tracking-wide text-slate-500 uppercase whitespace-nowrap'
-export const td = 'h-7 border-b border-slate-100 px-2 whitespace-nowrap'
+export const th = 'h-7 border-b border-line bg-surface px-2 text-left text-2xs font-medium text-fg-2 whitespace-nowrap'
+export const td = 'h-7 border-b border-line-subtle px-2 whitespace-nowrap'

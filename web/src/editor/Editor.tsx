@@ -52,7 +52,7 @@ const riscv = StreamLanguage.define<{ first: boolean }>({
 
 const highlight = HighlightStyle.define([
   { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
-  { tag: tags.keyword, color: 'var(--syntax-keyword)', fontWeight: '600' },
+  { tag: tags.keyword, color: 'var(--syntax-mnemonic)' },
   { tag: tags.meta, color: 'var(--syntax-directive)' },
   { tag: tags.labelName, color: 'var(--syntax-label)', fontWeight: '600' },
   { tag: tags.variableName, color: 'var(--syntax-register)' },

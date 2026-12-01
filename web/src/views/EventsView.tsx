@@ -24,7 +24,7 @@ interface Props {
   onJump: (addr: number) => void
 }
 
-export function EventsTab({ events, total, onJump }: Props) {
+export function EventsView({ events, total, onJump }: Props) {
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
   const [follow, setFollow] = useState(true)
@@ -65,9 +65,9 @@ export function EventsTab({ events, total, onJump }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter events" aria-label="Filter events"
                  className="control w-44 pl-7" />
         </div>
@@ -77,22 +77,22 @@ export function EventsTab({ events, total, onJump }: Props) {
             if (c.id !== 'all' && n === 0) return null
             return (
               <button key={c.id} type="button" onClick={() => setCategory(c.id)} aria-pressed={category === c.id}
-                      className={cn('inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium ring-1 ring-inset',
-                        category === c.id ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-600 ring-slate-200 hover:ring-slate-300')}>
+                      className={cn('inline-flex h-6 items-center gap-1.5 rounded border px-2 text-xs font-medium transition-colors',
+                        category === c.id ? 'border-line-strong bg-hover text-fg' : 'border-line bg-elevated text-fg-2 hover:text-fg')}>
                 {c.label}
-                <span className={cn('num text-2xs', category === c.id ? 'text-slate-300' : 'text-slate-400')}>{n.toLocaleString()}</span>
+                <span className={cn('num text-2xs', 'text-fg-3')}>{n.toLocaleString()}</span>
               </button>
             )
           })}
         </div>
-        <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-600">
-          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} className="accent-slate-900" />
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-fg-2">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} className="accent-[var(--accent-focus)]" />
           Auto-scroll
         </label>
         <Button size="sm" icon={Download} onClick={exportJson}>Export JSON</Button>
       </div>
       {total > events.length && (
-        <p className="border-b border-slate-100 px-3 py-1 text-2xs text-slate-500">
+        <p className="border-b border-line-subtle px-3 py-1 text-2xs text-fg-3">
           Showing the first {events.length.toLocaleString()} of {total.toLocaleString()} events.
         </p>
       )}
@@ -110,21 +110,21 @@ export function EventsTab({ events, total, onJump }: Props) {
             const clickable = e.addr !== undefined
             return (
               <div key={v.index}
-                   className={cn('absolute inset-x-0 grid items-center border-b border-slate-100 text-xs', GRID, clickable && 'cursor-pointer hover:bg-slate-50')}
+                   className={cn('absolute inset-x-0 grid items-center border-b border-line-subtle text-xs', GRID, clickable && 'cursor-pointer hover:bg-hover')}
                    style={{ top: v.start, height: v.size }}
                    onClick={clickable ? () => onJump(e.addr!) : undefined}
                    title={clickable ? 'Show this address in the Memory tab' : undefined}>
-                <span className="num px-2 text-right text-slate-500">{e.cycle.toLocaleString()}</span>
+                <span className="num px-2 text-right text-fg-3">{e.cycle.toLocaleString()}</span>
                 <span className="num px-2">{e.pid}</span>
                 <span className="px-2"><Pill tone={EVENT_TONE[e.kind]}>{EVENT_LABEL[e.kind]}</Pill></span>
-                <span className="truncate px-2 text-slate-800">{e.text}</span>
-                <span className="num px-2 text-blue-700">{clickable ? shortHex(e.addr!) : ''}</span>
+                <span className="truncate px-2 text-fg">{e.text}</span>
+                <span className="num px-2 text-tblue">{clickable ? shortHex(e.addr!) : ''}</span>
               </div>
             )
           })}
         </div>
       </div>
-      <div className="flex items-center gap-2 border-t border-slate-200 px-3 py-1 text-2xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-line px-3 py-1 text-2xs text-fg-3">
         <CountBadge>{shown.length.toLocaleString()}</CountBadge> shown
       </div>
     </div>

@@ -1,4 +1,4 @@
-// One colour per meaning, used by every view:
+// One colour per meaning, used by every view (values per theme live in index.css):
 //   blue    fetch (IF), reads, active
 //   green   decode (ID), hits, writes, taken / correct
 //   amber   execute (EX), stalls, dirty pages, warnings
@@ -9,14 +9,15 @@ import type { EventKind, StageName } from '../sim/types'
 
 export type Tone = 'blue' | 'green' | 'amber' | 'purple' | 'teal' | 'red' | 'slate'
 
-export const TONE: Record<Tone, { pill: string; soft: string; border: string; text: string; dot: string; bar: string }> = {
-  blue: { pill: 'bg-blue-50 text-blue-700 ring-blue-200', soft: 'bg-blue-50', border: 'border-blue-200', text: 'text-blue-700', dot: 'bg-blue-500', bar: 'bg-blue-500' },
-  green: { pill: 'bg-green-50 text-green-700 ring-green-200', soft: 'bg-green-50', border: 'border-green-200', text: 'text-green-700', dot: 'bg-green-500', bar: 'bg-green-500' },
-  amber: { pill: 'bg-amber-50 text-amber-700 ring-amber-200', soft: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-700', dot: 'bg-amber-500', bar: 'bg-amber-500' },
-  purple: { pill: 'bg-purple-50 text-purple-700 ring-purple-200', soft: 'bg-purple-50', border: 'border-purple-200', text: 'text-purple-700', dot: 'bg-purple-500', bar: 'bg-purple-500' },
-  teal: { pill: 'bg-teal-50 text-teal-700 ring-teal-200', soft: 'bg-teal-50', border: 'border-teal-200', text: 'text-teal-700', dot: 'bg-teal-500', bar: 'bg-teal-500' },
-  red: { pill: 'bg-red-50 text-red-700 ring-red-200', soft: 'bg-red-50', border: 'border-red-200', text: 'text-red-700', dot: 'bg-red-500', bar: 'bg-red-500' },
-  slate: { pill: 'bg-slate-100 text-slate-600 ring-slate-200', soft: 'bg-slate-50', border: 'border-slate-200', text: 'text-slate-600', dot: 'bg-slate-400', bar: 'bg-slate-400' },
+// Full class strings (Tailwind only generates classes it can see written out).
+export const TONE: Record<Tone, { pill: string; soft: string; text: string; bar: string; border: string; top: string }> = {
+  blue: { pill: 'bg-tblue-bg text-tblue ring-tblue/25', soft: 'bg-tblue-bg', text: 'text-tblue', bar: 'bg-tblue', border: 'border-tblue/40', top: 'before:bg-tblue' },
+  green: { pill: 'bg-tgreen-bg text-tgreen ring-tgreen/25', soft: 'bg-tgreen-bg', text: 'text-tgreen', bar: 'bg-tgreen', border: 'border-tgreen/40', top: 'before:bg-tgreen' },
+  amber: { pill: 'bg-tamber-bg text-tamber ring-tamber/25', soft: 'bg-tamber-bg', text: 'text-tamber', bar: 'bg-tamber', border: 'border-tamber/40', top: 'before:bg-tamber' },
+  purple: { pill: 'bg-tpurple-bg text-tpurple ring-tpurple/25', soft: 'bg-tpurple-bg', text: 'text-tpurple', bar: 'bg-tpurple', border: 'border-tpurple/40', top: 'before:bg-tpurple' },
+  teal: { pill: 'bg-tteal-bg text-tteal ring-tteal/25', soft: 'bg-tteal-bg', text: 'text-tteal', bar: 'bg-tteal', border: 'border-tteal/40', top: 'before:bg-tteal' },
+  red: { pill: 'bg-tred-bg text-tred ring-tred/25', soft: 'bg-tred-bg', text: 'text-tred', bar: 'bg-tred', border: 'border-tred/40', top: 'before:bg-tred' },
+  slate: { pill: 'bg-tslate-bg text-fg-2 ring-line', soft: 'bg-tslate-bg', text: 'text-fg-2', bar: 'bg-fg-3', border: 'border-line', top: 'before:bg-fg-3' },
 }
 
 export const STAGE_TONE: Record<StageName, Tone> = { IF: 'blue', ID: 'green', EX: 'amber', MEM: 'purple', WB: 'teal' }
@@ -40,6 +41,8 @@ export const EVENT_LABEL: Record<EventKind, string> = {
   exit: 'Exit',
   breakpoint: 'Breakpoint',
 }
+
+export const REGION_TONE: Record<string, Tone> = { code: 'blue', data: 'amber', heap: 'purple', stack: 'green' }
 
 // Per-process colours (pid 1, 2, ...).
 export const PID_TONE: Tone[] = ['blue', 'purple', 'teal', 'amber', 'green', 'red']
