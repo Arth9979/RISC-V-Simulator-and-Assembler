@@ -17,7 +17,7 @@ cmake -S . -B build -G Ninja        # or omit -G Ninja to use the default genera
 cmake --build build
 ```
 
-On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`). MinGW builds link the C++ runtime statically, so the programs run regardless of which runtime DLLs are on `PATH`.
+On Windows, the MSYS2 UCRT64 toolchain works (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja`). MinGW builds link the C++ runtime statically, so the programs run regardless of which runtime DLLs are on `PATH`. If you build from **Git Bash**, put MSYS2 first on `PATH` (`export PATH=/c/msys64/ucrt64/bin:$PATH`): Git Bash lists its own `mingw64/bin` early, and its DLLs make GCC fail without an error message. PowerShell and the Command Prompt are not affected.
 
 ## Web app
 

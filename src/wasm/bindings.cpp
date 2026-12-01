@@ -122,9 +122,14 @@ public:
         Json j;
         j.beginObject();
         if (!machine_) { j.field("total", 0).key("events").beginArray().endArray().endObject(); return j.str(); }
-        const std::vector<std::string> &log = machine_->eventLog();
+        const std::vector<Event> &log = machine_->eventLog();
         j.field("total", static_cast<uint64_t>(log.size())).key("events").beginArray();
-        for (size_t i = start; i < log.size() && i < static_cast<size_t>(start) + max; i++) j.value(log[i]);
+        for (size_t i = start; i < log.size() && i < static_cast<size_t>(start) + max; i++) {
+            const Event &e = log[i];
+            j.beginObject().field("cycle", e.cycle).field("pid", e.pid).field("kind", eventKindName(e.kind)).field("text", e.text);
+            if (e.hasAddr) j.field("addr", e.addr);
+            j.endObject();
+        }
         j.endArray().endObject();
         return j.str();
     }

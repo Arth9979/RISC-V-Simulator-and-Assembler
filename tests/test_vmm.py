@@ -11,6 +11,7 @@
 import csv
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -102,10 +103,19 @@ def simulate(trace, frames, policy, page_size, tlb_entries=0, tlb_policy="lru"):
 
 
 # ------------------------------------------------------------------ driver
+def compiler_env():
+    """Put the compiler's own directory first on PATH (Git Bash's mingw64 DLLs break MSYS2's GCC)."""
+    env = dict(os.environ)
+    cxx = shutil.which("g++")
+    if cxx:
+        env["PATH"] = os.path.dirname(cxx) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def build(scratch):
     exe = os.path.join(scratch, "vmsim")
-    r = subprocess.run(["g++", "-std=c++17", "-O1", "-o", exe, os.path.join(SRC, "tools", "vmsim.cpp"),
-                        os.path.join(SRC, "vmm.cpp")], capture_output=True, text=True)
+    r = subprocess.run(["g++", "-std=c++17", "-O1"] + (["-static"] if os.name == "nt" else []) + ["-o", exe, os.path.join(SRC, "tools", "vmsim.cpp"),
+                        os.path.join(SRC, "vmm.cpp")], capture_output=True, text=True, env=compiler_env())
     if r.returncode:
         sys.exit("build failed:\n" + r.stderr)
     return exe
