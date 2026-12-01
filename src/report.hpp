@@ -28,4 +28,15 @@ std::string cycleJson(const Machine &m);
 // Human-readable summary.
 std::string summaryText(const Machine &m);
 
+// The program as the editor shows it: one entry per instruction word (pc, word, disassembly, source
+// line), the symbols and the size of the data segment.
+std::string listingJson(const Program &p);
+
+// Branch target buffer entries (valid, pc, target, counter).
+std::string predictorJson(const Machine &m);
+
+// Virtual memory internals: frames (owner, page, dirty/referenced), TLB entries, and per process the
+// regions and every mapped page (present, frame, permissions, dirty, referenced).
+std::string vmDetailJson(const Machine &m);
+
 }  // namespace rv

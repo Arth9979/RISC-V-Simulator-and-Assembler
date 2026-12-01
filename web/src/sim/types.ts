@@ -1,0 +1,186 @@
+// Shapes of the JSON produced by the simulator core (src/report.cpp, src/wasm/bindings.cpp).
+
+export type Status = 'running' | 'finished' | 'breakpoint' | 'cycle-limit'
+export type StageName = 'IF' | 'ID' | 'EX' | 'MEM' | 'WB'
+export const STAGES: StageName[] = ['IF', 'ID', 'EX', 'MEM', 'WB']
+
+export interface Options {
+  model: 'pipelined' | 'single-cycle'
+  forwarding: boolean
+  predictor: 'static' | '1bit' | '2bit'
+  btbEntries: number
+  virtualMemory: boolean
+  pageSize: number
+  frames: number
+  tlbEntries: number
+  policy: 'fifo' | 'lru' | 'clock' | 'opt'
+  tlbPolicy: 'fifo' | 'lru'
+  tlbFlush: boolean
+  faultCycles: number
+  writebackCycles: number
+  walkCycles: number
+  switchCycles: number
+  quantum: number
+  stackBytes: number
+  heapMaxBytes: number
+  maxCycles: number
+}
+
+export const DEFAULT_OPTIONS: Options = {
+  model: 'pipelined',
+  forwarding: true,
+  predictor: '2bit',
+  btbEntries: 16,
+  virtualMemory: false,
+  pageSize: 256,
+  frames: 16,
+  tlbEntries: 4,
+  policy: 'lru',
+  tlbPolicy: 'lru',
+  tlbFlush: false,
+  faultCycles: 200,
+  writebackCycles: 100,
+  walkCycles: 10,
+  switchCycles: 50,
+  quantum: 100,
+  stackBytes: 8192,
+  heapMaxBytes: 262144,
+  maxCycles: 10000000,
+}
+
+export interface Diagnostic {
+  file?: string
+  line: number
+  message: string
+}
+
+export interface ListingEntry {
+  pc: number
+  word: number
+  text: string
+  line?: number
+  source?: string
+}
+
+export interface Listing {
+  text: ListingEntry[]
+  symbols: Record<string, number>
+  dataBytes: number
+}
+
+export interface Slot {
+  valid: boolean
+  pc?: number
+  seq?: number
+  word?: number
+  text?: string
+  trap?: string
+  mispredicted?: boolean
+}
+
+export interface Forward {
+  to: StageName
+  reg: number
+  from: StageName
+  value: number
+}
+
+export interface Cycle {
+  cycle: number
+  pid: number
+  pc: number
+  stages: Record<StageName, Slot>
+  stalled: boolean
+  flushed: boolean
+  forwards: Forward[]
+  events: string[]
+}
+
+export interface StepResult {
+  status: Status
+  cycle: number
+  cycles: Cycle[]
+}
+
+export interface Stats {
+  cycles: number
+  instructions: number
+  cpi: number
+  alu: number
+  loads: number
+  stores: number
+  branches: number
+  branchesTaken: number
+  jumps: number
+  system: number
+  dataHazards: number
+  dataStallCycles: number
+  mispredictions: number
+  controlStallCycles: number
+  vmStallCycles: number
+  traps: number
+  contextSwitches: number
+}
+
+export interface ProcessState {
+  pid: number
+  name: string
+  state: 'ready' | 'running' | 'terminated'
+  reason?: string
+  exitCode?: number
+  pc: number
+  instructions: number
+  console: string
+  registers: number[]
+  memory: { base: number; words: number[] }[]
+  vm?: { pageFaults: number; tlbHits: number; tlbMisses: number; evictions: number; writebacks: number }
+}
+
+export interface VmStats {
+  accesses: number
+  pageFaults: number
+  faultsNonresident: number
+  faultsInvalid: number
+  faultsProtection: number
+  tlbHits: number
+  tlbMisses: number
+  evictions: number
+  writebacks: number
+  pageLoads: number
+  zeroFills: number
+  extraCycles: number
+  contextSwitches: number
+}
+
+export interface MachineState {
+  status: Status
+  config: Record<string, string | number | boolean>
+  stats: Stats
+  processes: ProcessState[]
+  vm?: VmStats
+}
+
+export interface PredictorState {
+  kind: string
+  entries: { valid: boolean; pc: number; target: number; counter: number }[]
+}
+
+export interface VmDetail {
+  pageSize: number
+  frames: { allocated: boolean; pid?: number; vpn?: number; dirty?: boolean; referenced?: boolean }[]
+  tlb: { valid: boolean; pid?: number; vpn?: number; frame?: number }[]
+  processes: {
+    pid: number
+    heapBreak: number
+    regions: { name: string; start: number; end: number; read: boolean; write: boolean; exec: boolean }[]
+    pages: { vpn: number; present: boolean; frame: number; dirty: boolean; referenced: boolean }[]
+  }[]
+}
+
+// Everything the panels show after a step, fetched in one round trip.
+export interface Snapshot {
+  state: MachineState
+  predictor: PredictorState
+  vm: VmDetail | null
+  events: { total: number; events: string[] }
+}

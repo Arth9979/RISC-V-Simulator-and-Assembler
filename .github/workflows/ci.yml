@@ -8,7 +8,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Build
@@ -21,3 +21,45 @@ jobs:
         run: |
           python3 tests/fuzz.py -n 100 --stack-bytes --vm
           python3 tests/fuzz.py -n 40 --multi
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - uses: mymindstorm/setup-emsdk@v14
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the WebAssembly module
+        run: cd web && npm run wasm
+      - name: WebAssembly matches the native simulator
+        run: |
+          cmake -S . -B build -G Ninja && cmake --build build --target rvsim
+          node tests/test_wasm.mjs build/rvsim
+      - name: Build the web app
+        run: cd web && npm ci && npm run build
+      - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_PAGES == 'true'
+        with:
+          path: web/dist
+
+  # Publishes web/dist to GitHub Pages from main. Off until the repository variable DEPLOY_PAGES is
+  # set to "true" (Settings > Secrets and variables > Actions > Variables) and Pages is set to
+  # "GitHub Actions" (Settings > Pages).
+  deploy:
+    needs: [test, web]
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
