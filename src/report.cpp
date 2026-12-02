@@ -68,7 +68,7 @@ void writeCacheStats(Json &j, const CacheStats &s) {
 
 void writeCacheAccess(Json &j, const char *key, const CacheAccess &a) {
     if (!a.valid) return;
-    j.key(key).beginObject().field("addr", a.addr).field("write", a.write).field("hit", a.hit).field("set", a.set)
+    j.key(key).beginObject().field("addr", a.addr).field("vaddr", a.vaddr).field("write", a.write).field("hit", a.hit).field("set", a.set)
         .field("way", a.way).field("tag", a.tag).field("offset", a.offset).field("cycles", a.cycles);
     if (a.allocated) j.field("allocated", true);
     if (a.evicted) j.field("evicted", true).field("evictedAddr", a.evictedAddr).field("writeback", a.writeback);

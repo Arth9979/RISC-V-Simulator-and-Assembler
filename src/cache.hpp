@@ -46,6 +46,7 @@ struct CacheAccess {
     bool write = false;
     bool hit = false;
     uint32_t addr = 0;         // physical address
+    uint32_t vaddr = 0;        // the program's (virtual) address; set by the machine
     uint32_t set = 0, way = 0, tag = 0, offset = 0;
     bool allocated = false;    // a block was loaded into (set, way)
     bool evicted = false;      // ... replacing a valid block

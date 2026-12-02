@@ -13,6 +13,7 @@ import {
 } from './sim/types'
 import { PipelineView } from './views/PipelineView'
 import { DatapathView } from './views/DatapathView'
+import { CachesView } from './views/CacheView'
 import { MemoryView } from './views/MemoryView'
 import { VmView } from './views/VmView'
 import { AnalyticsView } from './views/AnalyticsView'
@@ -54,9 +55,9 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 // ---------------------------------------------------------------- pages (hash routes)
-const PAGES = ['pipeline', 'datapath', 'memory', 'vm', 'analytics', 'events'] as const
+const PAGES = ['pipeline', 'datapath', 'memory', 'vm', 'cache', 'analytics', 'events'] as const
 type Page = (typeof PAGES)[number]
-const PAGE_TITLE: Record<Page, string> = { pipeline: 'Pipeline', datapath: 'Datapath', memory: 'Memory', vm: 'Virtual memory', analytics: 'Analytics', events: 'Events' }
+const PAGE_TITLE: Record<Page, string> = { pipeline: 'Pipeline', datapath: 'Datapath', memory: 'Memory', vm: 'Virtual memory', cache: 'Cache', analytics: 'Analytics', events: 'Events' }
 
 function pageFromHash(): Page {
   const p = window.location.hash.replace(/^#\/?/, '') as Page
@@ -80,7 +81,7 @@ const SHORTCUTS: [string[], string][] = [
   [['Esc'], 'Pause'],
   [['Shift', 'F5'], 'Reset (assemble and restart)'],
   [['F9'], 'Toggle a breakpoint on the current editor line'],
-  [['Alt', '1 – 6'], 'Pipeline, Datapath, Memory, Virtual memory, Analytics, Events'],
+  [['Alt', '1 – 7'], 'Pipeline, Datapath, Memory, Virtual memory, Cache, Analytics, Events'],
   [['Ctrl', 'B'], 'Show or hide the program sidebar'],
   [['Ctrl', 'S'], 'Save the program as a .asm file'],
   [['Ctrl', 'O'], 'Open a .asm file'],
@@ -314,7 +315,7 @@ export default function App() {
       else if (e.key === 'F6') { e.preventDefault(); if (busy === 'animating') a.pause(); else if (busy === 'idle') a.animate() }
       else if (e.key === 'F9') { e.preventDefault(); editorApi.current?.toggleBreakpointAtCursor() }
       else if (e.key === 'Escape' && busy !== 'idle') a.pause()
-      else if (e.altKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
+      else if (e.altKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); setSidebar((s) => (s === 'closed' ? 'code' : 'closed')) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); a.saveFile() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.current?.click() }
@@ -357,6 +358,8 @@ export default function App() {
     memory: null,
     vm: !options.virtualMemory ? <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
       : loaded && snapshot?.state.vm?.pageFaults ? <CountBadge>{snapshot.state.vm.pageFaults.toLocaleString()}</CountBadge> : null,
+    cache: !options.icache && !options.dcache ? <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
+      : loaded && stats?.cacheStallCycles ? <CountBadge>{((snapshot?.state.caches?.icache?.stats.misses ?? 0) + (snapshot?.state.caches?.dcache?.stats.misses ?? 0)).toLocaleString()}</CountBadge> : null,
     analytics: pipelined && stats?.mispredictions ? <CountBadge>{stats.mispredictions.toLocaleString()}</CountBadge> : null,
     events: loaded && events.length ? <CountBadge>{events.length.toLocaleString()}</CountBadge> : null,
   }
@@ -401,6 +404,8 @@ export default function App() {
           {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
           {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}</ConfigChip>}
           <ConfigChip>{options.virtualMemory ? `VM ${options.frames}×${options.pageSize} B ${options.policy.toUpperCase()}` : 'ideal memory'}</ConfigChip>
+          {(options.icache || options.dcache) && <ConfigChip>{[options.icache && `I$ ${options.icacheSize / 1024 >= 1 ? options.icacheSize / 1024 + 'K' : options.icacheSize + 'B'}`,
+            options.dcache && `D$ ${options.dcacheSize / 1024 >= 1 ? options.dcacheSize / 1024 + 'K' : options.dcacheSize + 'B'}`].filter(Boolean).join(' ')}</ConfigChip>}
         </div>
       </nav>
       <main className="min-h-0 flex-1 overflow-auto p-2 scroll-thin">
@@ -422,6 +427,10 @@ export default function App() {
           <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} stats={loaded ? snapshot?.state.vm : undefined}
                   enabled={options.virtualMemory} exited={!!proc && proc.state === 'terminated'}
                   onEnable={() => applyOptions({ ...options, virtualMemory: true })} />
+        )}
+        {page === 'cache' && (
+          <CachesView detail={loaded ? snapshot?.cache ?? null : null} access={lastCycle?.cache} cycle={lastCycle?.cycle ?? 0}
+                      enabled={options.icache || options.dcache} onEnable={() => applyOptions({ ...options, icache: true, dcache: true })} />
         )}
         {page === 'analytics' && (
           <AnalyticsView state={loaded ? snapshot?.state ?? null : null} predictor={loaded ? snapshot?.predictor ?? null : null}

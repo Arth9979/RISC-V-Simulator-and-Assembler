@@ -67,6 +67,8 @@ export function frameOf(c: Cycle | null): Frame {
   }
   const pillars: Frame['pillars'] = {}
   if (!d) return { wires, blocks, pillars, headers }
+  const cachePill = (a: NonNullable<Cycle['cache']>['i'], name: string) =>
+    a ? [{ text: a.hit ? `${name} hit` : `${name} miss +${a.cycles}`, color: a.hit ? 'var(--tone-green)' : 'var(--tone-red)', pill: true }] : []
 
   // ---------------------------------------------------------------- IF
   const f = d.if
@@ -85,7 +87,8 @@ export function frameOf(c: Cycle | null): Frame {
     { inner: f ? [{ text: short(f.pc) }] : d.hazard.stall ? [{ text: 'hold', color: 'var(--tone-amber)' }] : [] })
   block('pcAdd', !!f, f ? [['PC', hex(f.pc)], ['PC + 4', hex(f.pcPlus4)]] : [])
   block('imem', !!f, f ? [['Address', hex(f.pc)], ['Instruction', f.instr !== undefined ? hex(f.instr) : 'fault']] : [],
-    { inner: f ? [{ text: `[${short(f.pc)}]` }, { text: f.instr !== undefined ? hex(f.instr) : 'fault', color: f.instr !== undefined ? 'var(--text-primary)' : 'var(--tone-red)' }] : [] })
+    { inner: f ? [{ text: `[${short(f.pc)}]` }, { text: f.instr !== undefined ? hex(f.instr) : 'fault', color: f.instr !== undefined ? 'var(--text-primary)' : 'var(--tone-red)' },
+      ...cachePill(c?.cache?.i, 'I$')] : [] })
   block('btb', !!f, f ? [['Lookup', hex(f.pc)], ['Hit', f.btbHit ? 'yes' : 'no'], ['Predicted next PC', hex(f.predicted)]] : [])
 
   // ---------------------------------------------------------------- ID
@@ -220,6 +223,7 @@ export function frameOf(c: Cycle | null): Frame {
       { text: cM!.memWrite ? 'STORE' : 'LOAD', color: cM!.memWrite ? 'var(--tone-green)' : 'var(--tone-blue)', pill: true },
       { text: `[${short(m.addr ?? m.aluResult)}]` },
       { text: cM!.memWrite ? `← ${short(m.writeData)}` : `→ ${m.readData !== undefined ? short(m.readData) : '–'}`, color: 'var(--text-primary)' },
+      ...cachePill(c?.cache?.d, 'D$'),
     ] : m?.trap ? [{ text: 'TRAP', color: 'var(--tone-red)', pill: true }] : [] })
 
   // ---------------------------------------------------------------- WB

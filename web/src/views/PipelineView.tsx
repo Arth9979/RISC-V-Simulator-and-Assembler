@@ -134,6 +134,8 @@ export function Activity({ cycle }: { cycle: Cycle }) {
   if (cycle.mem)
     rows.push({ tone: cycle.mem.write ? 'green' : 'blue', label: cycle.mem.write ? 'Store' : 'Load',
       text: `${cycle.mem.size} byte${cycle.mem.size > 1 ? 's' : ''} at ${shortHex(cycle.mem.addr)} = ${shortHex(cycle.mem.value)}` })
+  for (const [k, a] of [['I-cache', cycle.cache?.i], ['D-cache', cycle.cache?.d]] as const)
+    if (a && !a.hit) rows.push({ tone: 'red', label: 'Miss', text: `${k} miss at ${shortHex(a.addr)}: +${a.cycles} cycles${a.writeback ? ' (dirty block written back)' : ''}` })
   if (cycle.stalled) rows.push({ tone: 'amber', label: 'Stall', text: 'ID waits for an operand; a bubble enters EX' })
   if (cycle.flushed) rows.push({ tone: 'red', label: 'Flush', text: 'mispredicted in EX: IF and ID squashed' })
   if (cycle.breakpoint) rows.push({ tone: 'amber', label: 'Break', text: `breakpoint: instruction at ${shortHex(cycle.stages.IF.pc ?? cycle.pc)} fetched; press Step or Run to continue` })

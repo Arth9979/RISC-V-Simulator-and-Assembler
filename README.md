@@ -42,6 +42,7 @@ The simulator itself is a dark, high-density workbench, with a light theme avail
   - *Datapath:* the 5-stage pipelined datapath, live. Every wire carries this cycle's value, active paths take their stage's colour, and forwarding, stalls and flushes are highlighted. Hover a wire or block for its value; click it to pin an inspector and dim everything unconnected. It can show values on every wire, hide control lines, zoom and pan, and step back through recorded cycles.
   - *Memory:* code, data, heap and stack views; word or byte cells; hex, dec or ASCII; the word read or written this cycle highlighted; PC, SP and heap-break markers.
   - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
+  - *Cache:* the instruction and data caches line by line (tag, valid, dirty, replacement order), each access split into tag, set index and offset with its hit or miss, eviction and cost, and hit rates and stall cycles.
   - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
   - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
@@ -56,7 +57,7 @@ More features:
   - F5 to run or pause;
   - F6 to animate;
   - Shift+F5 to reset;
-  - Alt+1–6 to switch pages;
+  - Alt+1–7 to switch pages;
   - Ctrl+B to toggle the sidebar.
 
 Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory, pink forwarding, teal write-back, red flushes, faults and kills.
@@ -144,6 +145,15 @@ A program ends when it runs past its last instruction, or with an exit system ca
 
 `ebreak` stops the run, and the next step resumes after it.
 
+### Caches
+
+`--icache`, `--dcache` or `--cache SIZE[:BLOCK[:WAYS]]` add set-associative caches (off by default), with `--cache-policy lru|fifo`, `--write-through` (default write-back with write-allocate) and `--mem-cycles N` (memory latency, default 20). They are a timing model on physical addresses: a miss, a dirty write-back or a write-through store freezes the pipeline for the memory latency, but the data always comes from memory, so results never change. See the [Caches guide](https://arth9979.github.io/RISC-V-Simulator-and-Assembler/docs/caches/).
+
+```bash
+build/rvsim examples/cache.asm --dcache 256:16:1      # column-order loads miss every time
+build/rvsim examples/cache.asm --dcache 1024:16:1     # the whole matrix fits
+```
+
 ### CPU models
 
 - **Pipeline** (default): IF, ID, EX, MEM, WB.
@@ -198,6 +208,7 @@ python3 tests/run_tests.py            # builds, then ~280 checks
 python3 tests/fuzz.py -n 200 --vm     # random programs vs. a Python RV32IM model, every CPU / VM configuration
 python3 tests/fuzz.py -n 100 --multi  # random programs running concurrently as processes
 python3 tests/test_vmm.py             # replacement policies and TLB vs. independent Python models
+python3 tests/test_cache.py           # every cache access vs. an independent Python cache model
 python3 tools/vm_benchmark.py         # page-replacement comparison on generated workloads
 node tests/test_wasm.mjs build/rvsim  # the WebAssembly module vs. the native simulator (after npm run wasm)
 ```
@@ -218,6 +229,7 @@ src/
   assembler.*    two-pass assembler
   program.*      program image, .mc reader/writer
   machine.*      CPU models, kernel, branch predictor
+  cache.*        set-associative caches (timing model)
   vmm.*          virtual memory manager (page tables, frames, TLB, replacement, system calls)
   report.*       state and per-cycle JSON
   cli/           rvasm, rvsim

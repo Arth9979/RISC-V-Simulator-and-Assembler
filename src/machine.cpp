@@ -275,6 +275,7 @@ Slot Machine::fetchSlot(uint32_t pc) {
     if (f != vmm::FAULT_NONE) { s.trap = Trap::FetchFault; s.fault = f; return s; }
     if (icache_) {
         last_.icache = icache_->access(vm_->physical(pid_, pc), false);
+        last_.icache.vaddr = pc;
         pendingCacheStall_ += last_.icache.cycles;
     }
     s.in = decode(vm_->load(pid_, pc, 4));
@@ -306,6 +307,7 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
         cycles += vm_->commit(pid_, s.ex.addr, acc);
         if (dcache_) {
             last_.dcache = dcache_->access(vm_->physical(pid_, s.ex.addr), !isLoad);
+            last_.dcache.vaddr = s.ex.addr;
             pendingCacheStall_ += last_.dcache.cycles;
         }
         uint32_t raw = isLoad ? vm_->load(pid_, s.ex.addr, size) : storeData;
