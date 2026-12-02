@@ -77,6 +77,11 @@
   --syntax-number: #a5d6ff;
   --syntax-string: #a5d6ff;
   --selection: rgba(88, 166, 255, 0.25);
+
+  --dp-canvas: #0b0d10;
+  --dp-dot: #1a1f27;
+  --dp-idle: #3a4350;
+  --dp-unit: #0f1318;
 }
 
 :root[data-theme="light"] {
@@ -116,6 +121,16 @@
   --syntax-number: #0a3069;
   --syntax-string: #0a3069;
   --selection: rgba(37, 99, 235, 0.18);
+
+  --dp-canvas: #fbfbfc;
+  --dp-dot: #e3e6ea;
+  --dp-idle: #b4bcc6;
+  --dp-unit: #f4f6f8;
+}
+
+:root {
+  --dp-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --dp-sans: "Inter Variable", Inter, "Segoe UI", system-ui, sans-serif;
 }
 
 @layer base {
