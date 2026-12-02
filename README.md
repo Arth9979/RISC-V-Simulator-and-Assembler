@@ -59,7 +59,7 @@ More features:
   - Alt+1–6 to switch pages;
   - Ctrl+B to toggle the sidebar.
 
-Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory and forwarding, teal write-back, red flushes, faults and kills.
+Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory, pink forwarding, teal write-back, red flushes, faults and kills.
 
 It is built with React, TypeScript, Tailwind CSS, Radix UI and CodeMirror. Building it needs the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) and Node.js 20.19+:
 

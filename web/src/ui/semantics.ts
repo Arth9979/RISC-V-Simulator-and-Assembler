@@ -2,12 +2,13 @@
 //   blue    fetch (IF), reads, active
 //   green   decode (ID), hits, writes, taken / correct
 //   amber   execute (EX), stalls, dirty pages, warnings
-//   purple  memory (MEM), forwarding
+//   purple  memory (MEM)
+//   pink    forwarding (bypass paths)
 //   teal    write back (WB)
 //   red     flushes, mispredictions, page faults, traps, kills
 import type { EventKind, StageName } from '../sim/types'
 
-export type Tone = 'blue' | 'green' | 'amber' | 'purple' | 'teal' | 'red' | 'slate'
+export type Tone = 'blue' | 'green' | 'amber' | 'purple' | 'pink' | 'teal' | 'red' | 'slate'
 
 // Full class strings (Tailwind only generates classes it can see written out).
 export const TONE: Record<Tone, { pill: string; soft: string; text: string; bar: string; border: string; top: string }> = {
@@ -15,6 +16,7 @@ export const TONE: Record<Tone, { pill: string; soft: string; text: string; bar:
   green: { pill: 'bg-tgreen-bg text-tgreen ring-tgreen/25', soft: 'bg-tgreen-bg', text: 'text-tgreen', bar: 'bg-tgreen', border: 'border-tgreen/40', top: 'before:bg-tgreen' },
   amber: { pill: 'bg-tamber-bg text-tamber ring-tamber/25', soft: 'bg-tamber-bg', text: 'text-tamber', bar: 'bg-tamber', border: 'border-tamber/40', top: 'before:bg-tamber' },
   purple: { pill: 'bg-tpurple-bg text-tpurple ring-tpurple/25', soft: 'bg-tpurple-bg', text: 'text-tpurple', bar: 'bg-tpurple', border: 'border-tpurple/40', top: 'before:bg-tpurple' },
+  pink: { pill: 'bg-tpink-bg text-tpink ring-tpink/25', soft: 'bg-tpink-bg', text: 'text-tpink', bar: 'bg-tpink', border: 'border-tpink/40', top: 'before:bg-tpink' },
   teal: { pill: 'bg-tteal-bg text-tteal ring-tteal/25', soft: 'bg-tteal-bg', text: 'text-tteal', bar: 'bg-tteal', border: 'border-tteal/40', top: 'before:bg-tteal' },
   red: { pill: 'bg-tred-bg text-tred ring-tred/25', soft: 'bg-tred-bg', text: 'text-tred', bar: 'bg-tred', border: 'border-tred/40', top: 'before:bg-tred' },
   slate: { pill: 'bg-tslate-bg text-fg-2 ring-line', soft: 'bg-tslate-bg', text: 'text-fg-2', bar: 'bg-fg-3', border: 'border-line', top: 'before:bg-fg-3' },

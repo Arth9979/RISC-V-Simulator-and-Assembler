@@ -8,7 +8,7 @@ import type { Emphasis } from './signals'
 export const STAGE_VAR: Record<StageName, string> = {
   IF: 'var(--tone-blue)', ID: 'var(--tone-green)', EX: 'var(--tone-amber)', MEM: 'var(--tone-purple)', WB: 'var(--tone-teal)',
 }
-const EMPHASIS_VAR: Record<Emphasis, string> = { forward: 'var(--tone-purple)', stall: 'var(--tone-amber)', flush: 'var(--tone-red)' }
+const EMPHASIS_VAR: Record<Emphasis, string> = { forward: 'var(--tone-pink)', stall: 'var(--tone-amber)', flush: 'var(--tone-red)' }
 
 /** Orthogonal polyline with 3px rounded corners. */
 export function wirePath(pts: [number, number][], r = 3): string {
@@ -51,8 +51,8 @@ export function WireShape({ d, look, arrow, onEnter, onLeave, onClick }:
   const s = wireStroke(look)
   return (
     <g>
-      <path d={d} fill="none" stroke="var(--dp-canvas)" strokeWidth={s.strokeWidth + 4} strokeLinejoin="round" opacity={look.dim ? 0.5 : 1} />
-      <path d={d} fill="none" {...s} strokeLinejoin="round" markerEnd={arrow ? `url(#dp-arrow-${look.emphasis ?? 'none'})` : undefined} />
+      <path d={d} fill="none" stroke="var(--dp-canvas)" strokeWidth={s.strokeWidth + 5} strokeLinejoin="round" opacity={look.dim ? 0.5 : 1} />
+      <path d={d} fill="none" {...s} strokeLinejoin="round" markerEnd={arrow ? 'url(#dp-arrow)' : undefined} />
       <path d={d} fill="none" stroke="transparent" strokeWidth={12} className="cursor-pointer" pointerEvents="stroke"
             onPointerEnter={onEnter} onPointerMove={onEnter} onPointerLeave={onLeave} onClick={onClick} />
     </g>
@@ -62,11 +62,10 @@ export function WireShape({ d, look, arrow, onEnter, onLeave, onClick }:
 export function ArrowMarkers() {
   return (
     <defs>
-      {(['forward', 'stall', 'flush', 'none'] as const).map((k) => (
-        <marker key={k} id={`dp-arrow-${k}`} viewBox="0 0 8 8" refX={7} refY={4} markerWidth={6} markerHeight={6} orient="auto">
-          <path d="M1,1 L7,4 L1,7" fill="none" stroke={k === 'none' ? 'var(--text-muted)' : EMPHASIS_VAR[k]} strokeWidth={1.5} />
-        </marker>
-      ))}
+      {/* context-stroke: the arrowhead takes the colour of the wire it ends */}
+      <marker id="dp-arrow" viewBox="0 0 8 8" refX={7.5} refY={4} markerWidth={7} markerHeight={7} markerUnits="userSpaceOnUse" orient="auto">
+        <path d="M0.5,0.5 L7.5,4 L0.5,7.5 Z" fill="context-stroke" stroke="none" />
+      </marker>
       <pattern id="dp-dots" width={20} height={20} patternUnits="userSpaceOnUse">
         <circle cx={1} cy={1} r={0.9} fill="var(--dp-dot)" />
       </pattern>
@@ -78,6 +77,7 @@ export function ArrowMarkers() {
 interface BlockProps {
   b: Block
   active: boolean
+  inner?: { text: string; color?: string; pill?: boolean }[]
   dim?: boolean
   selected?: boolean
   select?: number
@@ -89,7 +89,25 @@ const fill = (kind: Block['kind']) => (kind === 'unit' ? 'var(--dp-unit)' : 'var
 const stroke = (active: boolean, selected?: boolean, stage?: StageName) =>
   selected ? 'var(--accent-focus)' : active && stage ? `color-mix(in srgb, ${STAGE_VAR[stage]} 55%, var(--border-default))` : 'var(--border-default)'
 
-export function BlockShape({ b, active, dim, selected, select, op, handlers }: BlockProps) {
+/** Lines of live values, centred at (cx, y0) downwards; pills get a tinted outline. */
+function Inner({ lines, cx, y0, step = 13 }: { lines: NonNullable<BlockProps['inner']>; cx: number; y0: number; step?: number }) {
+  return (
+    <g pointerEvents="none">
+      {lines.map((l, i) => {
+        const y = y0 + i * step
+        const w = l.text.length * 5.8 + 10
+        return (
+          <g key={i}>
+            {l.pill && <rect x={cx - w / 2} y={y - 9} width={w} height={12} rx={3} fill="var(--dp-canvas)" stroke={l.color ?? 'var(--border-default)'} strokeWidth={0.75} />}
+            <text x={cx} y={y} textAnchor="middle" fontSize={9.5} fill={l.color ?? 'var(--text-secondary)'} fontFamily="var(--dp-mono)">{l.text}</text>
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
+export function BlockShape({ b, active, dim, selected, select, op, inner = [], handlers }: BlockProps) {
   const { x, y, w, h } = b
   const common = { fill: fill(b.kind), stroke: stroke(active, selected, b.stage), strokeWidth: 1.5, ...handlers, className: 'cursor-pointer' }
   const label = (text: string, cx: number, cy: number, size = 10, color = 'var(--text-secondary)') =>
@@ -103,6 +121,10 @@ export function BlockShape({ b, active, dim, selected, select, op, handlers }: B
         <>
           <path d={`M${x},${y} L${x + w},${y + 8} L${x + w},${y + h - 8} L${x},${y + h} Z`} strokeLinejoin="round" {...common} />
           {Array.from({ length: n }, (_, i) => label(String(i), x + 6, muxInputY(b, i) + 3, 8, 'var(--text-muted)'))}
+          {b.tag && (
+            <text x={x + w / 2} y={b.tagBelow ? y + h + 11 : y - 4} textAnchor="middle" fontSize={9} fill={active ? 'var(--text-secondary)' : 'var(--text-muted)'} fontFamily="var(--dp-mono)"
+                  stroke="var(--dp-canvas)" strokeWidth={3} paintOrder="stroke" pointerEvents="none">{b.tag}</text>
+          )}
           {select !== undefined && active && (
             <path d={`M${x + 2},${muxInputY(b, select)} L${x + 11},${muxInputY(b, select)} L${x + w - 2},${oy}`} fill="none"
                   stroke={STAGE_VAR[b.stage]} strokeWidth={1.75} pointerEvents="none" />
@@ -119,7 +141,8 @@ export function BlockShape({ b, active, dim, selected, select, op, handlers }: B
           <path d={`M${x},${y} L${x + w},${y + h * 0.28} L${x + w},${y + h * 0.72} L${x},${y + h} L${x},${y + h * 0.58} L${x + notch},${y + h / 2} L${x},${y + h * 0.42} Z`}
                 strokeLinejoin="round" {...common} />
           {b.kind === 'alu'
-            ? <>{label('ALU', x + w / 2 + 6, y + h / 2 - 8, 9, 'var(--text-muted)')}{label(op ?? '', x + w / 2 + 6, y + h / 2 + 8, 11, active ? 'var(--text-primary)' : 'var(--text-muted)')}</>
+            ? <>{label('ALU', x + w / 2 + 6, y + h / 2 - 14, 9, 'var(--text-muted)')}{label(op ?? '', x + w / 2 + 6, y + h / 2 + 2, 11, active ? 'var(--text-primary)' : 'var(--text-muted)')}
+                {inner[0] && label(inner[0].text, x + w / 2 + 6, y + h / 2 + 16, 8.5, 'var(--text-secondary)')}</>
             : label('+', x + w / 2 + 4, y + h / 2 + 4, 13, 'var(--text-secondary)')}
         </>
       )
@@ -135,6 +158,7 @@ export function BlockShape({ b, active, dim, selected, select, op, handlers }: B
           {b.pins?.map((p) => (
             <text key={p.label} x={p.x} y={p.y} textAnchor={p.anchor ?? 'start'} fontSize={9.5} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">{p.label}</text>
           ))}
+          <Inner lines={inner} cx={x + w / 2} y0={y + h / 2 - ((inner.length - 1) * 13) / 2 + 10} />
         </>
       )
       break
@@ -143,7 +167,7 @@ export function BlockShape({ b, active, dim, selected, select, op, handlers }: B
         <>
           <rect x={x} y={y} width={w} height={h} rx={6} {...common} strokeDasharray="4 2" />
           <text x={x + w / 2} y={y + h / 2 + 4} textAnchor="middle" fontSize={10.5} fill={active ? 'var(--text-primary)' : 'var(--text-secondary)'}
-                fontFamily="var(--dp-sans)" pointerEvents="none">{b.name}</text>
+                fontFamily="var(--dp-sans)" pointerEvents="none">{b.label ?? b.name}</text>
         </>
       )
       break
@@ -152,7 +176,8 @@ export function BlockShape({ b, active, dim, selected, select, op, handlers }: B
         <>
           <rect x={x} y={y} width={w} height={h} rx={3} {...common} fill="var(--bg-elevated)" />
           <path d={`M${x + w / 2 - 6},${y + h} L${x + w / 2},${y + h - 7} L${x + w / 2 + 6},${y + h}`} fill="none" stroke="var(--text-muted)" pointerEvents="none" />
-          {label(b.name, x + w / 2, y + h / 2 + 3, 11, 'var(--text-primary)')}
+          {inner.length ? <>{label(b.name, x + w / 2, y + 18, 11, 'var(--text-primary)')}{label(inner[0].text, x + w / 2, y + 33, 8.5, inner[0].color ?? 'var(--text-secondary)')}</>
+            : label(b.name, x + w / 2, y + h / 2 + 3, 11, 'var(--text-primary)')}
         </>
       )
       break
@@ -173,10 +198,10 @@ export function PillarShape({ x, top, bottom, width, stage, name, slots, hold, f
       <rect x={x} y={top} width={width} height={2} fill={STAGE_VAR[stage]} pointerEvents="none" />
       {ys.slice(1).map((y, i) => {
         const mid = (ys[i] + y) / 2
-        return <path key={y} d={`M${x + 1},${mid} H${x + width - 1}`} stroke="var(--border-subtle)" pointerEvents="none" />
+        return <path key={y} d={`M${x + 1},${mid} H${x + width - 1}`} stroke="var(--border-default)" strokeOpacity={0.7} pointerEvents="none" />
       })}
       {slots.map(([label, y]) => (
-        <text key={label} x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={7.5} fill="var(--text-muted)" fontFamily="var(--dp-mono)" pointerEvents="none">{label}</text>
+        <text key={label} x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={7.5} fill={bubble ? 'var(--text-muted)' : 'var(--text-secondary)'} fontFamily="var(--dp-mono)" pointerEvents="none">{label}</text>
       ))}
       <text x={x + width / 2} y={top - 6} textAnchor="middle" fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">{name}</text>
       {tag && (

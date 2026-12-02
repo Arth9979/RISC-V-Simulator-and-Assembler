@@ -130,7 +130,7 @@ function StageLabel({ st, tone, muted }: { st: StageName; tone: string; muted?: 
 export function Activity({ cycle }: { cycle: Cycle }) {
   const rows: { tone: Tone; label: string; text: string }[] = []
   for (const f of cycle.forwards)
-    rows.push({ tone: 'purple', label: 'Forward', text: `x${f.reg} (${ABI[f.reg]}) = ${f.value | 0}   ${f.from === 'MEM' ? 'EX/MEM' : 'MEM/WB'} → ${f.to}` })
+    rows.push({ tone: 'pink', label: 'Forward', text: `x${f.reg} (${ABI[f.reg]}) = ${f.value | 0}   ${f.from === 'MEM' ? 'EX/MEM' : 'MEM/WB'} → ${f.to}` })
   if (cycle.mem)
     rows.push({ tone: cycle.mem.write ? 'green' : 'blue', label: cycle.mem.write ? 'Store' : 'Load',
       text: `${cycle.mem.size} byte${cycle.mem.size > 1 ? 's' : ''} at ${shortHex(cycle.mem.addr)} = ${shortHex(cycle.mem.value)}` })

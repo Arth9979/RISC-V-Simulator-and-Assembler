@@ -38,7 +38,7 @@ export default function Home() {
         <LiveDemo />
         <p className="mt-3 text-xs leading-5 text-fg-3">
           Live: the simulator core is stepping this loop one clock cycle at a time. Blue fetch, green decode, amber execute,
-          purple memory, teal write-back; red marks squashed wrong-path work.
+          purple memory, teal write-back; pink marks forwarding and red squashed wrong-path work.
         </p>
       </section>
 
@@ -189,7 +189,7 @@ function MiniPipeline() {
         </div>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-fg-3">
           <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-tamber" />load-use stall in ID</span>
-          <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm ring-1 ring-tpurple" />t0 forwarded MEM/WB → EX</span>
+          <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm ring-1 ring-tpink" />t0 forwarded MEM/WB → EX</span>
         </div>
       </div>
     </div>
@@ -206,7 +206,7 @@ function Row({ text, cells }: { text: string; cells: Cell[] }) {
         const tone = c[2] === 'held' ? TONE.amber : TONE[STAGE_TONE[c[1]]]
         return (
           <span key={col} className={cn('num mx-px flex h-5 items-center justify-center rounded-[3px] text-[10px] font-semibold', tone.soft, tone.text,
-            c[2] === 'fwd' && 'ring-1 ring-tpurple ring-inset')}>
+            c[2] === 'fwd' && 'ring-1 ring-tpink ring-inset')}>
             {c[1]}
           </span>
         )

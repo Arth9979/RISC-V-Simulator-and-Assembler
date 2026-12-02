@@ -16,6 +16,7 @@ export interface BlockState {
   select?: number          // multiplexers: the chosen input
   op?: string              // ALU operation
   rows: [string, string][] // inspector contents
+  inner?: { text: string; color?: string; pill?: boolean }[]   // live values drawn inside the block
 }
 
 export interface StageHeader {
@@ -33,6 +34,7 @@ export interface Frame {
 }
 
 const hex = (v: number) => '0x' + (v >>> 0).toString(16).padStart(8, '0')
+const short = (v: number) => '0x' + (v >>> 0).toString(16)
 const reg = (r: number) => `x${r} (${ABI[r]})`
 const yes = (b: boolean) => (b ? '1' : '0')
 
@@ -79,9 +81,11 @@ export function frameOf(c: Cycle | null): Frame {
   set('nextPc', pcSel !== undefined, d.nextPc)
   block('pcMux', pcSel !== undefined, [['Select', d.pcSrc === 'ex' ? 'EX target (misprediction)' : d.pcSrc === 'btb' ? 'BTB target' : d.pcSrc === 'pc+4' ? 'PC+4'
     : d.pcSrc === 'hold' ? 'none: PC holds' : 'none: trap'], ['Next PC', hex(d.nextPc)]], { select: pcSel })
-  block('pc', !!f, [['Value', f ? hex(f.pc) : '–'], ['Write enable', d.hazard.stall ? '0 (stall)' : '1']])
+  block('pc', !!f, [['Value', f ? hex(f.pc) : '–'], ['Write enable', d.hazard.stall ? '0 (stall)' : '1']],
+    { inner: f ? [{ text: short(f.pc) }] : d.hazard.stall ? [{ text: 'hold', color: 'var(--tone-amber)' }] : [] })
   block('pcAdd', !!f, f ? [['PC', hex(f.pc)], ['PC + 4', hex(f.pcPlus4)]] : [])
-  block('imem', !!f, f ? [['Address', hex(f.pc)], ['Instruction', f.instr !== undefined ? hex(f.instr) : 'fault']] : [])
+  block('imem', !!f, f ? [['Address', hex(f.pc)], ['Instruction', f.instr !== undefined ? hex(f.instr) : 'fault']] : [],
+    { inner: f ? [{ text: `[${short(f.pc)}]` }, { text: f.instr !== undefined ? hex(f.instr) : 'fault', color: f.instr !== undefined ? 'var(--text-primary)' : 'var(--tone-red)' }] : [] })
   block('btb', !!f, f ? [['Lookup', hex(f.pc)], ['Hit', f.btbHit ? 'yes' : 'no'], ['Predicted next PC', hex(f.predicted)]] : [])
 
   // ---------------------------------------------------------------- ID
@@ -111,6 +115,10 @@ export function frameOf(c: Cycle | null): Frame {
     ...(i ? [['Read 1', `${reg(i.rs1)} = ${i.rs1Value !== undefined ? hex(i.rs1Value) : 'not read (stall)'}`], ['Read 2', `${reg(i.rs2)} = ${i.rs2Value !== undefined ? hex(i.rs2Value) : 'not read (stall)'}`]] as [string, string][] : []),
     ...(d.wb?.regWrite ? [['Write', `${reg(d.wb.rd)} ← ${hex(d.wb.result)}`]] as [string, string][] : [['Write', 'none']] as [string, string][]),
   ])
+  blocks.regfile.inner = [
+    ...(i && i.rs1Value !== undefined ? [{ text: `read x${i.rs1}, x${i.rs2}` }] : []),
+    ...(d.wb?.regWrite && d.wb.rd !== 0 ? [{ text: `x${d.wb.rd} ← ${short(d.wb.result)}`, color: 'var(--tone-teal)', pill: true }] : []),
+  ]
   block('immGen', !!i, i ? [['Instruction', hex(i.instr)], ['Immediate', `${hex(i.imm)} (${i.imm | 0})`]] : [])
   block('hazard', !!i, [['Stall', d.hazard.stall ? '1: load-use (ID needs a value still being loaded)' : '0'],
     ...(i ? [['ID reads', `x${i.rs1}, x${i.rs2}`]] as [string, string][] : []),
@@ -139,6 +147,7 @@ export function frameOf(c: Cycle | null): Frame {
   set('storeData', ex && !!cE?.memWrite, e?.rs2Value)
   set('exPc', ex && (usesTarget || cE?.srcA === 'pc'), e?.pc)
   set('exPcSrcA', ex && cE?.srcA === 'pc', e?.pc)
+  set('zero', ex && cE?.srcA === 'zero', 0)
   set('exImm', ex && cE?.srcB === 'imm' && cE.aluOp !== '', e?.imm)
   set('exImmTgt', ex && usesTarget && !jalr, e?.imm)
   set('aluA', ex && cE?.aluOp !== '', e?.srcA)
@@ -152,7 +161,7 @@ export function frameOf(c: Cycle | null): Frame {
   set('fwdExMemA', e?.forwardA === 1, d.mem?.aluResult, { emphasis: fwd(e?.forwardA, 1) })
   set('fwdExMemB', e?.forwardB === 1, d.mem?.aluResult, { emphasis: fwd(e?.forwardB, 1) })
   const storeFwd = !!d.mem?.forwardStore
-  const wbFwd = e?.forwardA === 2 || e?.forwardB === 2 || storeFwd
+  const wbFwd = e?.forwardA === 2 || e?.forwardB === 2   // the trunk up to EX; store forwarding has its own branch
   set('fwdMemWb', wbFwd, d.wb?.result, { emphasis: wbFwd ? 'forward' : undefined })
   set('fwdMemWbA', e?.forwardA === 2, d.wb?.result, { emphasis: fwd(e?.forwardA, 2) })
   set('fwdMemWbB', e?.forwardB === 2, d.wb?.result, { emphasis: fwd(e?.forwardB, 2) })
@@ -175,7 +184,8 @@ export function frameOf(c: Cycle | null): Frame {
   block('srcA', ex && cE?.aluOp !== '', e ? muxRows(SRC_A[e.control.srcA], ['rs1', 'PC', '0'], e.srcA) : [], { select: cE ? SRC_A[cE.srcA] : undefined })
   block('srcB', ex && cE?.aluOp !== '', e ? muxRows(SRC_B[e.control.srcB], ['rs2', 'Imm'], e.srcB) : [], { select: cE ? SRC_B[cE.srcB] : undefined })
   block('alu', ex && cE?.aluOp !== '', e ? [['Operation', e.control.aluOp || 'unused'], ['A', `${hex(e.srcA)} (${e.srcA | 0})`], ['B', `${hex(e.srcB)} (${e.srcB | 0})`],
-    ['Result', `${hex(e.aluResult)} (${e.aluResult | 0})`], ...(e.control.branch ? [['Zero', yes(e.aluResult === 0)]] as [string, string][] : [])] : [], { op: cE?.aluOp || undefined })
+    ['Result', `${hex(e.aluResult)} (${e.aluResult | 0})`], ...(e.control.branch ? [['Zero', yes(e.aluResult === 0)]] as [string, string][] : [])] : [],
+    { op: cE?.aluOp || undefined, inner: e && cE?.aluOp ? [{ text: short(e.aluResult) }] : [] })
   block('tgtAdd', usesTarget && !jalr, e ? [['PC', hex(e.pc)], ['Imm', `${hex(e.imm)} (${e.imm | 0})`], ['Target', hex(e.branchTarget)]] : [])
   block('tgtMux', usesTarget, e && usesTarget ? muxRows(jalr ? 1 : 0, ['PC+imm', 'ALU (jalr)'], jalr ? e.aluResult & ~1 : e.branchTarget) : [], { select: usesTarget ? (jalr ? 1 : 0) : undefined })
   block('branch', usesTarget, e && usesTarget ? [['Taken', e.taken ? 'yes' : 'no'], ['Next PC', hex(e.nextPc)], ['Predicted', hex(e.predicted)],
@@ -205,7 +215,12 @@ export function frameOf(c: Cycle | null): Frame {
   set('exMemRd', !!m && !!cM?.regWrite, undefined, m ? { text: `rd x${m.rd}` } : {})
   block('storeMux', !!cM?.memWrite, m && cM?.memWrite ? muxRows(storeFwd ? 1 : 0, ['EX/MEM', 'MEM/WB'], m.writeData) : [], { select: cM?.memWrite ? (storeFwd ? 1 : 0) : undefined })
   block('dmem', accesses, m && accesses ? [['Access', cM!.memWrite ? 'write' : 'read'], ['Address', hex(m.addr ?? m.aluResult)], ['Size', `${m.size ?? '–'} bytes`],
-    cM!.memWrite ? ['Write data', hex(m.writeData)] : ['Read data', m.readData !== undefined ? hex(m.readData) : '–'], ...(m.trap ? [['Trap', 'taken here']] as [string, string][] : [])] : [])
+    cM!.memWrite ? ['Write data', hex(m.writeData)] : ['Read data', m.readData !== undefined ? hex(m.readData) : '–'], ...(m.trap ? [['Trap', 'taken here']] as [string, string][] : [])] : [],
+    { inner: m && accesses ? [
+      { text: cM!.memWrite ? 'STORE' : 'LOAD', color: cM!.memWrite ? 'var(--tone-green)' : 'var(--tone-blue)', pill: true },
+      { text: `[${short(m.addr ?? m.aluResult)}]` },
+      { text: cM!.memWrite ? `← ${short(m.writeData)}` : `→ ${m.readData !== undefined ? short(m.readData) : '–'}`, color: 'var(--text-primary)' },
+    ] : m?.trap ? [{ text: 'TRAP', color: 'var(--tone-red)', pill: true }] : [] })
 
   // ---------------------------------------------------------------- WB
   const w = d.wb
