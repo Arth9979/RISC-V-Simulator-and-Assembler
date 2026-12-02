@@ -163,7 +163,8 @@ A program ends when it runs past its last instruction, or with an exit system ca
   - immediates in decimal, `0x` hex, `0b` binary or `'c'` characters;
   - symbols, and sums or differences such as `table+8`;
   - `%hi(sym)` and `%lo(sym)`;
-  - memory operands as `offset(reg)` or `(reg)`.
+  - memory operands as `offset(reg)` or `(reg)`, or the offset and base register as separate operands (`lw x5 8 x2`);
+  - operands separated by commas or, without any comma, by spaces (`add x1 x2 x3`).
 - **Directives:**
   - sections: `.text`, `.data`;
   - data: `.byte`, `.half`, `.word`, `.dword`, `.ascii`, `.asciz`/`.string`, `.space`/`.zero`;
