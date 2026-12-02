@@ -95,9 +95,9 @@ function Hazards({ state, pipelined, forwarding }: { state: MachineState; pipeli
             <Row label="Data hazard stalls" value={s.rawStalls} hint={forwarding ? 'only without forwarding' : 'cycles waiting for write-back'} tone="amber" />
             <Row label="Branch mispredictions" value={s.mispredictions} hint={`${pct(s.mispredictions, s.branches + s.jumps)} of branches and jumps`} tone="red" />
             <Row label="Flushed cycles" value={s.controlStallCycles} hint="2 per misprediction" tone="red" />
-            <Row label="Forward EX/MEM → EX" value={s.forwardExMem} tone="purple" />
-            <Row label="Forward MEM/WB → EX" value={s.forwardMemWbEx} tone="purple" />
-            <Row label="Forward MEM/WB → MEM" value={s.forwardMemWbMem} hint="store data" tone="purple" />
+            <Row label="Forward EX/MEM → EX" value={s.forwardExMem} tone="pink" />
+            <Row label="Forward MEM/WB → EX" value={s.forwardMemWbEx} tone="pink" />
+            <Row label="Forward MEM/WB → MEM" value={s.forwardMemWbMem} hint="store data" tone="pink" />
           </tbody>
         </table>
       ) : (

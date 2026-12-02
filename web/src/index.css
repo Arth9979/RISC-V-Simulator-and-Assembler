@@ -31,6 +31,8 @@
   --color-tamber-bg: var(--tone-amber-bg);
   --color-tpurple: var(--tone-purple);
   --color-tpurple-bg: var(--tone-purple-bg);
+  --color-tpink: var(--tone-pink);
+  --color-tpink-bg: var(--tone-pink-bg);
   --color-tteal: var(--tone-teal);
   --color-tteal-bg: var(--tone-teal-bg);
   --color-tred: var(--tone-red);
@@ -60,6 +62,7 @@
   --tone-green: #56d364;  --tone-green-bg: #12261e;
   --tone-amber: #e3b341;  --tone-amber-bg: #292010;
   --tone-purple: #bc8cff; --tone-purple-bg: #221830;
+  --tone-pink: #f778ba;   --tone-pink-bg: #2d1524;
   --tone-teal: #39c5cf;   --tone-teal-bg: #102629;
   --tone-red: #f85149;    --tone-red-bg: #2d1418;
   --tone-slate: #8b949e;  --tone-slate-bg: #1e242c;
@@ -104,6 +107,7 @@
   --tone-green: #15803d;  --tone-green-bg: #f0fdf4;
   --tone-amber: #b45309;  --tone-amber-bg: #fffbeb;
   --tone-purple: #7e22ce; --tone-purple-bg: #faf5ff;
+  --tone-pink: #bf3989;   --tone-pink-bg: #fff0f7;
   --tone-teal: #0f766e;   --tone-teal-bg: #f0fdfa;
   --tone-red: #b91c1c;    --tone-red-bg: #fef2f2;
   --tone-slate: #57606a;  --tone-slate-bg: #f1f5f9;

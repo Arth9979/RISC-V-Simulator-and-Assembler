@@ -7,7 +7,7 @@ import type { Cycle, StageName } from '../sim/types'
 import { cn, EmptyState, IconButton } from '../ui/primitives'
 import { STAGE_TONE, TONE } from '../ui/semantics'
 import { COMPACT, useMedia } from '../ui/useMedia'
-import { BLOCK, BLOCKS, JUNCTIONS, PILLARS, PILLAR_W, STAGE_COLUMNS, VIEW, WIRE, WIRES, Y, labelAnchor, muxInputY } from '../datapath/geometry'
+import { BLOCK, BLOCKS, BYPASS_LABELS, CONSTANTS, JUNCTIONS, PILLARS, PILLAR_W, STAGE_COLUMNS, VIEW, WIRE, WIRES, Y, labelAnchor } from '../datapath/geometry'
 import { frameOf, type WireState } from '../datapath/signals'
 import { ArrowMarkers, BlockShape, PillarShape, STAGE_VAR, WireShape, wirePath, wireStroke } from '../datapath/svg'
 
@@ -216,7 +216,7 @@ export function DatapathView({ history, pipelined }: Props) {
           })}
 
           {ordered.map((w) => (
-            <WireShape key={w.id} d={wirePath(w.pts)} look={look(w.id)} arrow={!!state(w.id).emphasis}
+            <WireShape key={w.id} d={wirePath(w.pts)} look={look(w.id)} arrow={!!w.arrow || !!state(w.id).emphasis}
                        onEnter={show({ kind: 'wire', id: w.id })} onLeave={() => setHover(null)} onClick={pick({ kind: 'wire', id: w.id })} />
           ))}
           {JUNCTIONS.map(([x, y]) => {
@@ -227,12 +227,26 @@ export function DatapathView({ history, pipelined }: Props) {
           {BLOCKS.map((b) => {
             const s = frame.blocks[b.id]
             return (
-              <BlockShape key={b.id} b={b} active={!!s?.active} select={s?.select} op={s?.op} selected={selected?.id === b.id}
+              <BlockShape key={b.id} b={b} active={!!s?.active} select={s?.select} op={s?.op} inner={s?.inner} selected={selected?.id === b.id}
                           dim={!!related && !related.blocks.has(b.id)} handlers={handlers({ kind: 'block', id: b.id })} />
             )
           })}
-          <text x={140} y={Y.pc4 + 19} textAnchor="middle" fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">4</text>
-          <text x={800} y={muxInputY(BLOCK.srcA, 2) + 3.5} textAnchor="middle" fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">0</text>
+          {CONSTANTS.map((c) => (
+            <g key={c.text} pointerEvents="none" opacity={related ? 0.3 : 1}>
+              <rect x={c.x - 7} y={c.y - 7} width={14} height={14} rx={3} fill="var(--bg-elevated)" stroke="var(--border-default)" />
+              <text x={c.x} y={c.y + 3.5} textAnchor="middle" fontSize={9.5} fill="var(--text-secondary)" fontFamily="var(--dp-mono)">{c.text}</text>
+            </g>
+          ))}
+          {/* where an active bypass comes from */}
+          {BYPASS_LABELS.filter((l) => state(l.wire).emphasis === 'forward' && (!related || related.wires.has(l.wire))).map((l) => {
+            const w = l.text.length * 5.6 + 12
+            return (
+              <g key={l.wire} pointerEvents="none">
+                <rect x={l.x - w / 2} y={l.y - 7} width={w} height={14} rx={7} fill="var(--dp-canvas)" stroke="var(--tone-pink)" />
+                <text x={l.x} y={l.y + 3} textAnchor="middle" fontSize={9} fill="var(--tone-pink)" fontFamily="var(--dp-mono)">{l.text}</text>
+              </g>
+            )
+          })}
 
           {/* value labels */}
           {labels && ordered.map((w) => {
@@ -461,9 +475,9 @@ function WireList({ id, frame, onSelect }: { id: string; frame: ReturnType<typeo
 
 function Legend() {
   const items: [string, string, boolean?][] = [['IF', STAGE_VAR.IF], ['ID', STAGE_VAR.ID], ['EX', STAGE_VAR.EX], ['MEM', STAGE_VAR.MEM], ['WB', STAGE_VAR.WB],
-    ['forward', 'var(--tone-purple)'], ['stall', 'var(--tone-amber)'], ['flush', 'var(--tone-red)'], ['control', 'var(--text-muted)', true]]
+    ['forward', 'var(--tone-pink)'], ['stall', 'var(--tone-amber)'], ['flush', 'var(--tone-red)'], ['control', 'var(--text-muted)', true], ['idle', 'var(--dp-idle)']]
   return (
-    <div className="pointer-events-none absolute bottom-2 left-2 hidden flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-2xs text-fg-3 lg:flex">
+    <div className="pointer-events-none absolute bottom-2 left-2 hidden max-w-[calc(100%-470px)] flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-2xs text-fg-3 md:flex">
       {items.map(([name, color, dashed]) => (
         <span key={name} className="flex items-center gap-1.5">
           <svg width="16" height="4" aria-hidden><path d="M0,2 H16" stroke={color} strokeWidth={2} strokeDasharray={dashed ? '3 3' : undefined} /></svg>

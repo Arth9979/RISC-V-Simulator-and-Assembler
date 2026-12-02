@@ -44,6 +44,9 @@ export type BlockKind = 'mux' | 'alu' | 'adder' | 'memory' | 'unit' | 'reg'
 export interface Block {
   id: string
   name: string
+  label?: string             // drawn inside the block when the name is too long to fit
+  tag?: string               // multiplexers: short name drawn above (below with tagBelow)
+  tagBelow?: boolean
   kind: BlockKind
   stage: StageName
   x: number; y: number; w: number; h: number
@@ -53,57 +56,58 @@ export interface Block {
 }
 
 // A multiplexer whose inputs sit at the given ys (body extends 14px beyond the first and last).
-function mux(id: string, name: string, stage: StageName, x: number, ys: number[], inputs: string[], about: string): Block {
-  return { id, name, kind: 'mux', stage, x, y: ys[0] - 14, w: 22, h: ys[ys.length - 1] - ys[0] + 28, inputs, about }
+function mux(id: string, name: string, tag: string, stage: StageName, x: number, ys: number[], inputs: string[], about: string): Block {
+  return { id, name, tag, kind: 'mux', stage, x, y: ys[0] - 14, w: 22, h: ys[ys.length - 1] - ys[0] + 28, inputs, about }
 }
 export const muxInputY = (b: Block, i: number) => b.y + 14 + (i * (b.h - 28)) / Math.max(1, (b.inputs?.length ?? 1) - 1)
 export const muxOutY = (b: Block) => b.y + b.h / 2
 
 export const BLOCKS: Block[] = [
   // IF
-  mux('pcMux', 'Next-PC mux', 'IF', 44, [Y.pc - 30, Y.pc, Y.pc + 30], ['PC+4', 'BTB target', 'EX target'],
+  mux('pcMux', 'Next-PC mux', 'NextPC', 'IF', 44, [Y.pc - 30, Y.pc, Y.pc + 30], ['PC+4', 'BTB target', 'EX target'],
     'Chooses the next fetch address: PC+4, the target the branch target buffer predicts, or the corrected target from EX after a misprediction.'),
   { id: 'pc', name: 'PC', kind: 'reg', stage: 'IF', x: 86, y: Y.pc - 25, w: 44, h: 50, about: 'The program counter. It holds its value while the hazard unit stalls the pipeline.' },
   { id: 'pcAdd', name: 'PC + 4', kind: 'adder', stage: 'IF', x: 170, y: Y.pc4 - 30, w: 40, h: 60, about: 'Adds 4 to the PC: the next sequential instruction.' },
   { id: 'imem', name: 'Instruction memory', kind: 'memory', stage: 'IF', x: 160, y: 310, w: 110, h: 120,
     pins: [{ label: 'A', x: 166, y: 344 }, { label: 'RD', x: 264, y: Y.instr + 4, anchor: 'end' }],
     about: 'Reads the 32-bit instruction at the PC.' },
-  { id: 'btb', name: 'Branch target buffer', kind: 'unit', stage: 'IF', x: 160, y: 470, w: 110, h: 50,
+  { id: 'btb', name: 'Branch target buffer', label: 'BTB', kind: 'unit', stage: 'IF', x: 160, y: 470, w: 110, h: 50,
     about: 'Predicts, from the PC alone, whether this is a taken branch or jump and where it goes (2-bit counters by default).' },
   // ID
-  { id: 'control', name: 'Control unit', kind: 'unit', stage: 'ID', x: 400, y: 118, w: 130, h: 52,
+  { id: 'control', name: 'Control unit', label: 'Control', kind: 'unit', stage: 'ID', x: 400, y: 118, w: 130, h: 52,
     about: 'Decodes the opcode into the control signals that travel with the instruction: RegWrite, MemRead, MemWrite, Branch, Jump, the ALU sources and operation, and the write-back source.' },
   { id: 'regfile', name: 'Register file', kind: 'memory', stage: 'ID', x: 420, y: 310, w: 150, h: 160,
     pins: [{ label: 'A1', x: 426, y: Y.a + 4 }, { label: 'A2', x: 426, y: Y.instr + 4 }, { label: 'A3', x: 426, y: 424 }, { label: 'WD3', x: 426, y: 454 },
       { label: 'RD1', x: 564, y: Y.a + 4, anchor: 'end' }, { label: 'RD2', x: 564, y: Y.b + 4, anchor: 'end' }, { label: 'WE3', x: 535, y: 346, anchor: 'end' }],
     about: 'Reads rs1 and rs2 in the second half of the cycle; write-back writes rd in the first half, so a value written this cycle is read correctly.' },
-  { id: 'immGen', name: 'Immediate generator', kind: 'unit', stage: 'ID', x: 440, y: Y.imm - 20, w: 100, h: 40,
+  { id: 'immGen', name: 'Immediate generator', label: 'Imm gen', kind: 'unit', stage: 'ID', x: 440, y: Y.imm - 20, w: 100, h: 40,
     about: 'Extracts and sign-extends the immediate for the instruction format (I, S, B, U, J).' },
-  { id: 'hazard', name: 'Hazard detection unit', kind: 'unit', stage: 'ID', x: 400, y: Y.unitTop, w: 180, h: 50,
+  { id: 'hazard', name: 'Hazard detection unit', label: 'Hazard unit', kind: 'unit', stage: 'ID', x: 400, y: Y.unitTop, w: 180, h: 50,
     about: 'Stalls for one cycle when the instruction in ID needs the result of a load in EX (load-use), or, without forwarding, of any instruction not yet written back: it holds the PC and IF/ID and sends a bubble into EX.' },
   // EX
-  mux('fwdA', 'Forward A mux', 'EX', 720, [Y.a, Y.a + 20, Y.a + 40], ['ID/EX', 'EX/MEM', 'MEM/WB'],
+  mux('fwdA', 'Forward A mux', 'FwdA', 'EX', 720, [Y.a, Y.a + 20, Y.a + 40], ['ID/EX', 'EX/MEM', 'MEM/WB'],
     'The first operand: the register value read in ID, or a newer value forwarded from EX/MEM or MEM/WB.'),
-  mux('fwdB', 'Forward B mux', 'EX', 760, [Y.b, Y.b + 20, Y.b + 40], ['ID/EX', 'EX/MEM', 'MEM/WB'],
+  mux('fwdB', 'Forward B mux', 'FwdB', 'EX', 760, [Y.b, Y.b + 20, Y.b + 40], ['ID/EX', 'EX/MEM', 'MEM/WB'],
     'The second register operand (also the store data): the value read in ID, or one forwarded from EX/MEM or MEM/WB.'),
-  mux('srcA', 'ALU source A', 'EX', 810, [360, 380, 400], ['rs1', 'PC', '0'], 'ALU input A: rs1, the PC (auipc) or zero (lui).'),
-  mux('srcB', 'ALU source B', 'EX', 810, [440, 460], ['rs2', 'Imm'], 'ALU input B: rs2 or the immediate.'),
+  mux('srcA', 'ALU source A', 'SrcA', 'EX', 810, [360, 380, 400], ['rs1', 'PC', '0'], 'ALU input A: rs1, the PC (auipc) or zero (lui).'),
+  mux('srcB', 'ALU source B', 'SrcB', 'EX', 810, [440, 460], ['rs2', 'Imm'], 'ALU input B: rs2 or the immediate.'),
   { id: 'alu', name: 'ALU', kind: 'alu', stage: 'EX', x: 880, y: 350, w: 60, h: 130,
     about: 'Computes the result, the load/store address, or the comparison for a branch.' },
   { id: 'tgtAdd', name: 'Branch target adder', kind: 'adder', stage: 'EX', x: 880, y: Y.pc - 25, w: 40, h: 60, about: 'PC + immediate: the target of a branch or jal.' },
-  mux('tgtMux', 'Target mux', 'EX', 960, [255, 285], ['PC+imm', 'ALU (jalr)'], 'The jump target: PC + imm for branches and jal, rs1 + imm from the ALU for jalr.'),
-  { id: 'branch', name: 'Branch resolution', kind: 'unit', stage: 'EX', x: 960, y: 460, w: 80, h: 40,
+  mux('tgtMux', 'Target mux', 'Target', 'EX', 960, [255, 285], ['PC+imm', 'ALU (jalr)'], 'The jump target: PC + imm for branches and jal, rs1 + imm from the ALU for jalr.'),
+  { id: 'branch', name: 'Branch resolution', label: 'Branch', kind: 'unit', stage: 'EX', x: 960, y: 460, w: 80, h: 40,
     about: 'Decides the real next PC from the comparison and compares it with the prediction made at fetch. A misprediction flushes IF and ID and redirects fetch.' },
   { id: 'forward', name: 'Forwarding unit', kind: 'unit', stage: 'EX', x: 720, y: Y.unitTop, w: 180, h: 50,
     about: 'Compares the source registers of the instruction in EX (and the store data register in MEM) with the destinations of the two older instructions and selects the newest value.' },
   // MEM
-  mux('storeMux', 'Store data mux', 'MEM', 1170, [Y.store, Y.store + 20], ['EX/MEM', 'MEM/WB'], 'Store data: the value from EX/MEM, or the result being written back (MEM/WB to MEM forwarding).'),
+  mux('storeMux', 'Store data mux', 'StoreFwd', 'MEM', 1170, [Y.store, Y.store + 20], ['EX/MEM', 'MEM/WB'], 'Store data: the value from EX/MEM, or the result being written back (MEM/WB to MEM forwarding).'),
   { id: 'dmem', name: 'Data memory', kind: 'memory', stage: 'MEM', x: 1220, y: 380, w: 110, h: 200,
     pins: [{ label: 'A', x: 1226, y: Y.alu + 4 }, { label: 'WD', x: 1226, y: 554 }, { label: 'RD', x: 1324, y: Y.mem + 4, anchor: 'end' }, { label: 'WE', x: 1275, y: 414, anchor: 'middle' }],
     about: 'Loads and stores. Page faults and misaligned accesses trap here, which keeps traps precise.' },
   // WB
-  mux('resultMux', 'Result mux', 'WB', 1430, [360, 400, 440], ['PC+4', 'ALU', 'Mem'], 'The value written to rd: the ALU result, the loaded data, or PC+4 for jal and jalr.'),
+  mux('resultMux', 'Result mux', 'ResultSrc', 'WB', 1430, [360, 400, 440], ['PC+4', 'ALU', 'Mem'], 'The value written to rd: the ALU result, the loaded data, or PC+4 for jal and jalr.'),
 ]
+BLOCKS.find((b) => b.id === 'fwdB')!.tagBelow = true   // above it sits the constant 0 of ALU source A
 export const BLOCK = Object.fromEntries(BLOCKS.map((b) => [b.id, b])) as Record<string, Block>
 
 // ---- wires
@@ -116,7 +120,21 @@ export interface Wire {
   pts: [number, number][]
   ends: [string, string]       // block or pipeline-register ids at each end ('' for none)
   bits?: number                // 32 unless given
+  arrow?: boolean              // arrowhead at the input: feedback paths that run right to left
 }
+
+/** Constant inputs, drawn as small badges feeding the wire that starts at (x, y). */
+export const CONSTANTS: { text: string; x: number; y: number }[] = [
+  { text: '4', x: 140, y: Y.pc4 + 15 },
+  { text: '0', x: 796, y: 400 },
+]
+
+/** Where the source of an active bypass is labelled. */
+export const BYPASS_LABELS: { wire: string; text: string; x: number; y: number }[] = [
+  { wire: 'fwdExMem', text: 'EX/MEM → EX', x: 920, y: Y.fwdEx },
+  { wire: 'fwdMemWb', text: 'MEM/WB → EX', x: 760, y: Y.result },
+  { wire: 'fwdMemWbStore', text: 'MEM/WB → MEM', x: 1156, y: 700 },
+]
 
 const pcMux = BLOCK.pcMux, fwdA = BLOCK.fwdA, fwdB = BLOCK.fwdB, srcA = BLOCK.srcA, srcB = BLOCK.srcB
 const tgtMux = BLOCK.tgtMux, storeMux = BLOCK.storeMux, resultMux = BLOCK.resultMux
@@ -130,11 +148,12 @@ export const WIRES: Wire[] = [
   { id: 'pcImem', name: 'PC → instruction memory', stage: 'IF', kind: 'data', pts: [[146, Y.pc], [146, 340], [160, 340]], ends: ['pc', 'imem'] },
   { id: 'pcAdd', name: 'PC → PC + 4', stage: 'IF', kind: 'data', pts: [[146, Y.pc], [146, Y.pc4 - 15], [170, Y.pc4 - 15]], ends: ['pc', 'pcAdd'] },
   { id: 'pcBtb', name: 'PC → BTB', stage: 'IF', kind: 'data', pts: [[146, 340], [146, 495], [160, 495]], ends: ['pc', 'btb'] },
-  { id: 'four', name: 'Constant 4', stage: 'IF', kind: 'data', pts: [[150, Y.pc4 + 15], [170, Y.pc4 + 15]], ends: ['', 'pcAdd'] },
+  { id: 'four', name: 'Constant 4', stage: 'IF', kind: 'data', pts: [[148, Y.pc4 + 15], [170, Y.pc4 + 15]], ends: ['', 'pcAdd'] },
+  { id: 'zero', name: 'Constant 0 (lui)', stage: 'EX', kind: 'data', pts: [[804, 400], [810, 400]], ends: ['', 'srcA'] },
   { id: 'pc4', name: 'PC + 4', stage: 'IF', kind: 'data', pts: [[210, Y.pc4], [P(0), Y.pc4]], ends: ['pcAdd', 'IF/ID'] },
-  { id: 'pc4Loop', name: 'PC + 4 → next-PC mux', stage: 'IF', kind: 'data',
+  { id: 'pc4Loop', name: 'PC + 4 → next-PC mux', stage: 'IF', kind: 'data', arrow: true,
     pts: [[236, Y.pc4], [236, Y.loopPc4], [28, Y.loopPc4], [28, inY(pcMux, 0)], [44, inY(pcMux, 0)]], ends: ['pcAdd', 'pcMux'] },
-  { id: 'btbTarget', name: 'Predicted target', stage: 'IF', kind: 'data',
+  { id: 'btbTarget', name: 'Predicted target', stage: 'IF', kind: 'data', arrow: true,
     pts: [[215, 520], [215, 540], [12, 540], [12, inY(pcMux, 1)], [44, inY(pcMux, 1)]], ends: ['btb', 'pcMux'] },
   { id: 'instr', name: 'Instruction', stage: 'IF', kind: 'data', pts: [[270, Y.instr], [P(0), Y.instr]], ends: ['imem', 'IF/ID'] },
 
@@ -175,7 +194,7 @@ export const WIRES: Wire[] = [
   { id: 'tgtSum', name: 'PC + immediate', stage: 'EX', kind: 'data', pts: [[920, 255], [960, 255]], ends: ['tgtAdd', 'tgtMux'] },
   { id: 'aluTgt', name: 'ALU result → target mux (jalr)', stage: 'EX', kind: 'data', pts: [[950, Y.alu], [950, inY(tgtMux, 1)], [960, inY(tgtMux, 1)]], ends: ['alu', 'tgtMux'] },
   { id: 'aluBranch', name: 'Comparison → branch resolution', stage: 'EX', kind: 'data', pts: [[950, Y.alu], [950, 480], [960, 480]], ends: ['alu', 'branch'] },
-  { id: 'exTarget', name: 'Corrected target → next-PC mux', stage: 'EX', kind: 'data',
+  { id: 'exTarget', name: 'Corrected target → next-PC mux', stage: 'EX', kind: 'data', arrow: true,
     pts: [[outX(tgtMux), outY(tgtMux)], [1000, outY(tgtMux)], [1000, Y.loopEx], [20, Y.loopEx], [20, inY(pcMux, 2)], [44, inY(pcMux, 2)]], ends: ['tgtMux', 'pcMux'] },
   { id: 'redirect', name: 'Mispredict: redirect fetch, flush IF and ID', stage: 'EX', kind: 'ctrl', bits: 1,
     pts: [[1000, 500], [1000, Y.flush], [55, Y.flush], [55, pcMux.y + pcMux.h]], ends: ['branch', 'pcMux'] },
@@ -219,11 +238,11 @@ export const WIRES: Wire[] = [
   { id: 'wbPc4', name: 'PC + 4', stage: 'WB', kind: 'data', pts: [[Q(3), Y.pc4], [1410, Y.pc4], [1410, inY(resultMux, 0)], [1430, inY(resultMux, 0)]], ends: ['MEM/WB', 'resultMux'] },
   { id: 'wbAlu', name: 'ALU result', stage: 'WB', kind: 'data', pts: [[Q(3), Y.aluWb], [1400, Y.aluWb], [1400, inY(resultMux, 1)], [1430, inY(resultMux, 1)]], ends: ['MEM/WB', 'resultMux'] },
   { id: 'wbMem', name: 'Loaded data', stage: 'WB', kind: 'data', pts: [[Q(3), Y.mem], [1416, Y.mem], [1416, inY(resultMux, 2)], [1430, inY(resultMux, 2)]], ends: ['MEM/WB', 'resultMux'] },
-  { id: 'result', name: 'Result → register file', stage: 'WB', kind: 'data',
+  { id: 'result', name: 'Result → register file', stage: 'WB', kind: 'data', arrow: true,
     pts: [[outX(resultMux), outY(resultMux)], [1500, outY(resultMux)], [1500, Y.result], [390, Y.result], [390, 450], [420, 450]], ends: ['resultMux', 'regfile'] },
-  { id: 'wbRd', name: 'rd → register file', stage: 'WB', kind: 'data', bits: 5,
+  { id: 'wbRd', name: 'rd → register file', stage: 'WB', kind: 'data', bits: 5, arrow: true,
     pts: [[Q(3), Y.rd], [1480, Y.rd], [1480, Y.wbRd], [400, Y.wbRd], [400, 420], [420, 420]], ends: ['MEM/WB', 'regfile'] },
-  { id: 'regWrite', name: 'RegWrite', stage: 'WB', kind: 'ctrl', bits: 1,
+  { id: 'regWrite', name: 'RegWrite', stage: 'WB', kind: 'ctrl', bits: 1, arrow: true,
     pts: [[Q(3), Y.ctrl], [1470, Y.ctrl], [1470, Y.regWrite], [540, Y.regWrite], [540, 310]], ends: ['MEM/WB', 'regfile'] },
   { id: 'resultSrc', name: 'ResultSrc', stage: 'WB', kind: 'ctrl', bits: 2, pts: [[1441, Y.ctrl], [1441, resultMux.y]], ends: ['MEM/WB', 'resultMux'] },
 ]
