@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "cache.hpp"
 #include "isa.hpp"
 #include "program.hpp"
 #include "vmm.hpp"
@@ -32,6 +33,8 @@ enum class CpuModel { Pipelined, SingleCycle };
 enum class PredictorKind { Static, OneBit, TwoBit };   // Static: always predict not taken
 
 struct MachineConfig {
+    CacheConfig icache, dcache;        // off unless enabled
+    uint32_t memoryCycles = 20;        // main-memory latency: a cache miss, a dirty write-back, a write-through store
     CpuModel model = CpuModel::Pipelined;
     bool forwarding = true;
     PredictorKind predictor = PredictorKind::TwoBit;
@@ -58,6 +61,7 @@ struct Stats {
     uint64_t controlStallCycles = 0;    // cycles lost to those (2 per misprediction)
     uint64_t branchesTaken = 0;
     uint64_t vmStallCycles = 0;         // pipeline frozen by page walks, fault service, context switches
+    uint64_t cacheStallCycles = 0;      // pipeline frozen by cache misses, write-backs and write-through stores
     uint64_t traps = 0;
     uint64_t contextSwitches = 0;
     double cpi() const { return instructions ? double(cycles) / double(instructions) : 0.0; }
@@ -144,6 +148,7 @@ struct CycleInfo {
     bool trapTaken = false;            // the instruction in MEM trapped: the pipeline was squashed
     uint32_t exReadA = 0, exReadB = 0; // rs1 / rs2 values held in ID/EX, before forwarding
     uint32_t memReadB = 0;             // store data held in EX/MEM, before MEM/WB -> MEM forwarding
+    CacheAccess icache, dcache;        // cache accesses this cycle (when the caches are on)
 };
 
 class BranchPredictor {
@@ -198,8 +203,13 @@ public:
     const Program &program(int pid) const;
     const vmm::VMM &vm() const { return *vm_; }
     const BranchPredictor &predictor() const { return bp_; }
+    const Cache *icache() const { return icache_.get(); }
+    const Cache *dcache() const { return dcache_.get(); }
 
 private:
+    std::unique_ptr<Cache> icache_, dcache_;
+    uint64_t pendingCacheStall_ = 0;
+    void invalidateFrame(uint32_t frame);   // a frame now holds another page
     MachineConfig cfg_;
     std::unique_ptr<vmm::VMM> vm_;
     std::vector<Program> programs_;     // index pid - 1

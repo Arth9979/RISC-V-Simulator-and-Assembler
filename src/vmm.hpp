@@ -174,6 +174,7 @@ public:
     uint32_t debugLoad32(int pid, uint32_t vaddr) const;                    // no side effects: frame, else backing store, else 0
     uint8_t debugByte(int pid, uint32_t vaddr) const;                       // same, one byte; also works after the process exited
     uint32_t load(int pid, uint32_t vaddr, uint32_t size) const;            // little endian, zero extended
+    uint32_t physical(int pid, uint32_t vaddr) const;                       // frame * page size + offset; the page must be present
     void store(int pid, uint32_t vaddr, uint32_t size, uint32_t value);
     // byte-level API that crosses page boundaries and services faults (tools, tests, kernel)
     bool readBytes(int pid, uint32_t vaddr, uint32_t len, std::vector<uint8_t> &out, uint32_t *cycles = nullptr);

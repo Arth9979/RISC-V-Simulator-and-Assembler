@@ -33,6 +33,7 @@ add_library(rvcore STATIC
     src/program.cpp
     src/assembler.cpp
     src/vmm.cpp
+    src/cache.cpp
     src/machine.cpp
     src/report.cpp
 )

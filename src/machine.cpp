@@ -136,6 +136,10 @@ bool Machine::load(const std::vector<Program> &programs, std::string &err) {
     }
     err = c.validate();
     if (!err.empty()) return false;
+    for (const std::string &e : {cfg_.icache.validate("instruction cache"), cfg_.dcache.validate("data cache")})
+        if (!e.empty()) { err = e; return false; }
+    icache_.reset(cfg_.icache.enabled ? new Cache(cfg_.icache, cfg_.memoryCycles) : nullptr);
+    dcache_.reset(cfg_.dcache.enabled ? new Cache(cfg_.dcache, cfg_.memoryCycles) : nullptr);
     if (c.numFrames < 2) {
         err = "virtual memory needs at least 2 frames (one instruction can touch a code page and a data page)";
         return false;
@@ -199,10 +203,12 @@ Status Machine::step() {
     last_.pipelined = cfg_.model == CpuModel::Pipelined;
     vm_->setTime(stats_.cycles);
     pendingStall_ = 0;
+    pendingCacheStall_ = 0;
     if (cfg_.model == CpuModel::Pipelined) cyclePipelined();
     else stepSingleCycle();
-    stats_.cycles += 1 + pendingStall_;
+    stats_.cycles += 1 + pendingStall_ + pendingCacheStall_;
     stats_.vmStallCycles += pendingStall_;
+    stats_.cacheStallCycles += pendingCacheStall_;
     if (status_ == Status::Running && !breakpoints_.empty()) {
         const Slot &f = last_.stage[static_cast<int>(Stage::IF)];
         bool hit = cfg_.model == CpuModel::Pipelined ? f.valid && f.trap == Trap::None && breakpoints_.count(f.pc)
@@ -250,7 +256,8 @@ void Machine::event(EventKind kind, const std::string &text, uint32_t addr) {
 vmm::Fault Machine::probe(uint32_t addr, vmm::Access acc, bool pinCode, uint32_t codePc) {
     vmm::Fault f = vm_->check(pid_, addr, acc);
     if (f == vmm::FAULT_NONRESIDENT && !cfg_.virtualMemory) {
-        vm_->handleFault(pid_, addr, acc, pinCode ? pid_ : -1, vm_->vpnOf(codePc));
+        vmm::FaultResult r = vm_->handleFault(pid_, addr, acc, pinCode ? pid_ : -1, vm_->vpnOf(codePc));
+        if (!r.fatal) invalidateFrame(r.frame);
         f = vm_->check(pid_, addr, acc);
     }
     return f;
@@ -266,6 +273,10 @@ Slot Machine::fetchSlot(uint32_t pc) {
     if (pc & 3) { s.trap = Trap::MisalignedFetch; return s; }
     vmm::Fault f = probe(pc, vmm::ACC_FETCH, false, pc);
     if (f != vmm::FAULT_NONE) { s.trap = Trap::FetchFault; s.fault = f; return s; }
+    if (icache_) {
+        last_.icache = icache_->access(vm_->physical(pid_, pc), false);
+        pendingCacheStall_ += last_.icache.cycles;
+    }
     s.in = decode(vm_->load(pid_, pc, 4));
     if (s.in.op == Op::Illegal) s.trap = Trap::Illegal;
     else if (s.in.op == Op::Ecall) s.trap = Trap::Ecall;
@@ -293,6 +304,10 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
     uint32_t cycles = vm_->commit(pid_, s.pc, vmm::ACC_FETCH);
     if (size) {
         cycles += vm_->commit(pid_, s.ex.addr, acc);
+        if (dcache_) {
+            last_.dcache = dcache_->access(vm_->physical(pid_, s.ex.addr), !isLoad);
+            pendingCacheStall_ += last_.dcache.cycles;
+        }
         uint32_t raw = isLoad ? vm_->load(pid_, s.ex.addr, size) : storeData;
         if (isLoad) s.result = extendLoad(s.in.op, raw);
         else vm_->store(pid_, s.ex.addr, size, storeData);
@@ -305,6 +320,12 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
     }
     pendingStall_ += cycles;
     return Trap::None;
+}
+
+void Machine::invalidateFrame(uint32_t frame) {
+    const uint32_t ps = vm_->pageSize();
+    for (Cache *c : {icache_.get(), dcache_.get()})
+        if (c) pendingCacheStall_ += c->invalidate(frame * ps, ps);
 }
 
 void Machine::retire(const Slot &s) {
@@ -434,6 +455,7 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
                      true, addr);
             } else {
                 pendingStall_ += r.cycles;
+                invalidateFrame(r.frame);
                 pc_ = s.pc;
                 const uint32_t ps = vm_->pageSize();
                 if (r.evictedPid >= 0)

@@ -39,7 +39,7 @@ void writeStats(Json &j, const Stats &s) {
         .field("loadUseStalls", s.loadUseStalls).field("rawStalls", s.rawStalls)
         .field("forwardExMem", s.forwardExMem).field("forwardMemWbEx", s.forwardMemWbEx).field("forwardMemWbMem", s.forwardMemWbMem)
         .field("mispredictions", s.mispredictions).field("controlStallCycles", s.controlStallCycles)
-        .field("vmStallCycles", s.vmStallCycles).field("traps", s.traps).field("contextSwitches", s.contextSwitches)
+        .field("vmStallCycles", s.vmStallCycles).field("cacheStallCycles", s.cacheStallCycles).field("traps", s.traps).field("contextSwitches", s.contextSwitches)
         .endObject();
 }
 
@@ -52,6 +52,26 @@ void writeSlot(Json &j, const Slot &s) {
         if (s.trap != Trap::None) j.field("trap", trapName(s.trap));
         if (s.mispredicted) j.field("mispredicted", true);
     }
+    j.endObject();
+}
+
+void writeCacheConfig(Json &j, const CacheConfig &c) {
+    j.field("size", c.sizeBytes).field("block", c.blockBytes).field("ways", c.ways).field("sets", c.sets())
+        .field("replacement", replacementName(c.replacement)).field("write", writePolicyName(c.write));
+}
+
+void writeCacheStats(Json &j, const CacheStats &s) {
+    j.key("stats").beginObject().field("accesses", s.accesses).field("reads", s.reads).field("writes", s.writes)
+        .field("hits", s.hits).field("misses", s.misses).field("evictions", s.evictions).field("writebacks", s.writebacks)
+        .field("memoryWrites", s.memoryWrites).field("stallCycles", s.stallCycles).endObject();
+}
+
+void writeCacheAccess(Json &j, const char *key, const CacheAccess &a) {
+    if (!a.valid) return;
+    j.key(key).beginObject().field("addr", a.addr).field("write", a.write).field("hit", a.hit).field("set", a.set)
+        .field("way", a.way).field("tag", a.tag).field("offset", a.offset).field("cycles", a.cycles);
+    if (a.allocated) j.field("allocated", true);
+    if (a.evicted) j.field("evicted", true).field("evictedAddr", a.evictedAddr).field("writeback", a.writeback);
     j.endObject();
 }
 
@@ -141,6 +161,10 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
         .field("predictor", c.predictor == PredictorKind::Static ? "static" : c.predictor == PredictorKind::OneBit ? "1bit" : "2bit")
         .field("btbEntries", c.btbEntries)
         .field("virtualMemory", c.virtualMemory);
+    const std::pair<const char *, const CacheConfig *> configs[] = {{"icache", &c.icache}, {"dcache", &c.dcache}};
+    for (const auto &cc : configs)
+        if (cc.second->enabled) { j.key(cc.first).beginObject(); writeCacheConfig(j, *cc.second); j.endObject(); }
+    if (c.icache.enabled || c.dcache.enabled) j.field("memoryCycles", c.memoryCycles);
     if (c.virtualMemory) {
         const vmm::Config &v = m.vm().config();
         j.field("pageSize", v.pageSize).field("frames", v.numFrames).field("tlbEntries", v.tlbEntries)
@@ -185,6 +209,12 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
             .field("zeroFills", s.zeroFills).field("extraCycles", s.extraCycles).field("contextSwitches", s.contextSwitches)
             .endObject();
     }
+    if (m.icache() || m.dcache()) {
+        j.key("caches").beginObject();
+        if (m.icache()) { j.key("icache").beginObject(); writeCacheStats(j, m.icache()->stats()); j.endObject(); }
+        if (m.dcache()) { j.key("dcache").beginObject(); writeCacheStats(j, m.dcache()->stats()); j.endObject(); }
+        j.endObject();
+    }
     if (includeEvents) {
         j.key("events").beginArray();
         for (const Event &e : m.eventLog()) writeEvent(j, e);
@@ -221,6 +251,12 @@ std::string cycleJson(const CycleInfo &ci) {
     j.key("events").beginArray();
     for (const Event &e : ci.events) writeEvent(j, e);
     j.endArray();
+    if (ci.icache.valid || ci.dcache.valid) {
+        j.key("cache").beginObject();
+        writeCacheAccess(j, "i", ci.icache);
+        writeCacheAccess(j, "d", ci.dcache);
+        j.endObject();
+    }
     if (ci.pipelined) writeDatapath(j, ci);
     j.endObject();
     return j.str();
@@ -240,6 +276,30 @@ std::string listingJson(const Program &p) {
     for (const auto &s : p.symbols) j.field(s.first.c_str(), s.second);
     j.endObject();
     j.field("dataBytes", static_cast<uint64_t>(p.data.size()));
+    j.endObject();
+    return j.str();
+}
+
+std::string cacheDetailJson(const Machine &m) {
+    Json j;
+    j.beginObject().field("memoryCycles", m.config().memoryCycles);
+    const std::pair<const char *, const Cache *> caches[] = {{"icache", m.icache()}, {"dcache", m.dcache()}};
+    for (const auto &kc : caches) {
+        j.key(kc.first);
+        const Cache *c = kc.second;
+        if (!c) { j.raw("null"); continue; }
+        j.beginObject();
+        writeCacheConfig(j, c->config());
+        j.field("offsetBits", c->offsetBits()).field("indexBits", c->indexBits());
+        writeCacheStats(j, c->stats());
+        // lines, set-major: [valid, dirty, tag, lastUse, loaded]
+        j.key("lines").beginArray();
+        for (const CacheLine &l : c->lines()) {
+            j.beginArray().value(l.valid).value(l.dirty).value(l.tag).value(static_cast<uint64_t>(l.lastUse))
+                .value(static_cast<uint64_t>(l.loaded)).endArray();
+        }
+        j.endArray().endObject();
+    }
     j.endObject();
     return j.str();
 }
@@ -304,7 +364,7 @@ std::string vmDetailJson(const Machine &m) {
 std::string summaryText(const Machine &m) {
     std::ostringstream os;
     const Stats &s = m.stats();
-    char buf[160];
+    char buf[256];
     os << "status: " << statusName(m.status()) << "\n";
     for (int pid : m.pids()) {
         const vmm::Process &p = m.vm().process(pid);
@@ -328,6 +388,17 @@ std::string summaryText(const Machine &m) {
                   static_cast<unsigned long long>(s.dataStallCycles), static_cast<unsigned long long>(s.mispredictions),
                   static_cast<unsigned long long>(s.controlStallCycles));
     os << buf;
+    const std::pair<const char *, const Cache *> caches[] = {{"I-cache", m.icache()}, {"D-cache", m.dcache()}};
+    for (const auto &kc : caches) {
+        if (!kc.second) continue;
+        const CacheStats &c = kc.second->stats();
+        std::snprintf(buf, sizeof buf, "%s: %llu accesses, %llu hits (%.1f%%), %llu misses, %llu write-backs, %llu stall cycles\n", kc.first,
+                      static_cast<unsigned long long>(c.accesses), static_cast<unsigned long long>(c.hits),
+                      c.accesses ? 100.0 * static_cast<double>(c.hits) / static_cast<double>(c.accesses) : 0.0,
+                      static_cast<unsigned long long>(c.misses), static_cast<unsigned long long>(c.writebacks),
+                      static_cast<unsigned long long>(c.stallCycles));
+        os << buf;
+    }
     if (m.config().virtualMemory) {
         const vmm::Stats &v = m.vm().stats();
         std::snprintf(buf, sizeof buf, "page faults %llu, TLB hits %llu / misses %llu, evictions %llu, VM stall cycles %llu\n",

@@ -25,6 +25,8 @@ const defaults = {
   pageSize: 256, frames: 16, tlbEntries: 4, policy: "lru", tlbPolicy: "lru", tlbFlush: false,
   faultCycles: 200, writebackCycles: 100, walkCycles: 10, switchCycles: 50, quantum: 100,
   stackBytes: 8192, heapMaxBytes: 262144, maxCycles: 10000000,
+  icache: false, dcache: false, icacheSize: 1024, icacheBlock: 16, icacheWays: 2, dcacheSize: 1024, dcacheBlock: 16, dcacheWays: 2,
+  cachePolicy: "lru", writePolicy: "write-back", memoryCycles: 20,
 };
 const configs = {
   fwd: [{}, []],
@@ -32,6 +34,10 @@ const configs = {
   single: [{ model: "single-cycle" }, ["--single-cycle"]],
   "vm-lru": [{ virtualMemory: true, frames: 3, pageSize: 64, tlbEntries: 2 }, ["--vm", "--frames", "3", "--page-size", "64", "--tlb", "2"]],
   "vm-opt": [{ virtualMemory: true, frames: 2, pageSize: 64, policy: "opt" }, ["--vm", "--frames", "2", "--page-size", "64", "--policy", "opt"]],
+  cache: [{ icache: true, dcache: true, icacheSize: 128, icacheBlock: 16, icacheWays: 2, dcacheSize: 64, dcacheBlock: 8, dcacheWays: 1, cachePolicy: "fifo", memoryCycles: 13 },
+    ["--icache", "128:16:2", "--dcache", "64:8:1", "--cache-policy", "fifo", "--mem-cycles", "13"]],
+  "cache-wt-vm": [{ virtualMemory: true, frames: 3, pageSize: 64, dcache: true, dcacheSize: 128, dcacheBlock: 16, dcacheWays: 2, writePolicy: "write-through" },
+    ["--vm", "--frames", "3", "--page-size", "64", "--dcache", "128:16:2", "--write-through"]],
 };
 
 function list(values) {
@@ -118,7 +124,7 @@ try {
     none.delete();
   }
   // Every cycle, including the datapath signals, matches the native --trace output.
-  for (const [name, [options, flags]] of Object.entries({ fwd: configs.fwd, nofwd: configs.nofwd, "vm-lru": configs["vm-lru"] })) {
+  for (const [name, [options, flags]] of Object.entries({ fwd: configs.fwd, nofwd: configs.nofwd, "vm-lru": configs["vm-lru"], cache: configs.cache, "cache-wt-vm": configs["cache-wt-vm"] })) {
     for (const prog of ["hazards", "bubblesort", "syscalls"]) {
       const path = join(root, "examples", prog + ".asm");
       const scratch = mkdtempSync(join(tmpdir(), "rvtrace-"));

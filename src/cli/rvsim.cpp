@@ -11,6 +11,26 @@
 
 namespace {
 
+bool parseCache(const std::string &s, rv::CacheConfig &c) {
+    uint64_t v[3] = {0, 16, 2};
+    size_t start = 0;
+    for (int k = 0; k < 3; k++) {
+        size_t colon = s.find(':', start);
+        std::string part = s.substr(start, colon == std::string::npos ? std::string::npos : colon - start);
+        if (part.empty() || part.find_first_not_of("0123456789") != std::string::npos) return false;
+        v[k] = std::strtoull(part.c_str(), nullptr, 10);
+        if (v[k] > 0xFFFFFFFFull) return false;
+        if (colon == std::string::npos) break;
+        start = colon + 1;
+        if (k == 2) return false;
+    }
+    c.enabled = true;
+    c.sizeBytes = static_cast<uint32_t>(v[0]);
+    c.blockBytes = static_cast<uint32_t>(v[1]);
+    c.ways = static_cast<uint32_t>(v[2]);
+    return true;
+}
+
 const char *kUsage = R"(usage: rvsim [options] program.asm|program.mc [more programs...]
 
 CPU
@@ -26,6 +46,13 @@ Memory (same address space in every mode; --vm adds paging)
   --fault-cycles N  --wb-cycles N  --walk-cycles N  --switch-cycles N  --quantum N
   --stack-bytes N  --heap-max N
   (the older --vm-<name> spellings are accepted too)
+Caches (off by default; timing only, they never change results)
+  --icache SIZE[:BLOCK[:WAYS]]    instruction cache, e.g. 1024:16:2 (block 16 and 2 ways by default)
+  --dcache SIZE[:BLOCK[:WAYS]]    data cache
+  --cache SIZE[:BLOCK[:WAYS]]     both
+  --cache-policy lru|fifo         replacement (default lru)
+  --write-through                 write-through, no-write-allocate (default write-back, write-allocate)
+  --mem-cycles N                  memory latency for a miss, a write-back or a write-through store (default 20)
 Output
   --json FILE      write the final state as JSON ("-" for stdout)
   --trace FILE     write one JSON line per cycle
@@ -82,6 +109,19 @@ int main(int argc, char **argv) {
         else if (a == "--btb") { value(n); cfg.btbEntries = static_cast<unsigned>(n); }
         else if (a == "--max-cycles") { value(n); cfg.maxCycles = n; }
         else if (a == "--break") { value(n); breakpoints.push_back(static_cast<uint32_t>(n)); }
+        else if (a == "--icache" || a == "--dcache" || a == "--cache") {
+            rv::CacheConfig c;
+            if (!parseCache(text(), c)) { std::cerr << "rvsim: " << a << " expects SIZE[:BLOCK[:WAYS]]\n"; return 2; }
+            if (a != "--dcache") { c.replacement = cfg.icache.replacement; c.write = cfg.icache.write; cfg.icache = c; }
+            if (a != "--icache") { rv::CacheConfig d = c; d.replacement = cfg.dcache.replacement; d.write = cfg.dcache.write; cfg.dcache = d; }
+        }
+        else if (a == "--cache-policy") {
+            std::string p = text();
+            if (p != "lru" && p != "fifo") { std::cerr << "rvsim: unknown cache policy '" << p << "'\n"; return 2; }
+            cfg.icache.replacement = cfg.dcache.replacement = p == "lru" ? rv::CacheReplacement::Lru : rv::CacheReplacement::Fifo;
+        }
+        else if (a == "--write-through") cfg.icache.write = cfg.dcache.write = rv::WritePolicy::WriteThrough;
+        else if (a == "--mem-cycles") { value(n); cfg.memoryCycles = static_cast<uint32_t>(n); }
         else if (a == "--vm") cfg.virtualMemory = true;
         else if (a == "--page-size") { value(n); cfg.vm.pageSize = static_cast<uint32_t>(n); }
         else if (a == "--frames") { value(n); cfg.vm.numFrames = static_cast<uint32_t>(n); }

@@ -46,6 +46,12 @@ struct Options {
     unsigned stackBytes = 8192;
     unsigned heapMaxBytes = 262144;
     double maxCycles = 10000000;
+    bool icache = false, dcache = false;
+    unsigned icacheSize = 1024, icacheBlock = 16, icacheWays = 2;
+    unsigned dcacheSize = 1024, dcacheBlock = 16, dcacheWays = 2;
+    std::string cachePolicy = "lru";       // "lru" | "fifo"
+    std::string writePolicy = "write-back"; // "write-back" | "write-through"
+    unsigned memoryCycles = 20;
 };
 
 const unsigned kCycleHistory = 256;   // cycle records returned by one step()/run() call
@@ -144,6 +150,7 @@ public:
 
     std::string predictor() const { return machine_ ? predictorJson(*machine_) : "null"; }
     std::string vm() const { return machine_ ? vmDetailJson(*machine_) : "null"; }
+    std::string cache() const { return machine_ ? cacheDetailJson(*machine_) : "null"; }
     std::string listing(int pid) const { return machine_ ? listingJson(machine_->program(pid)) : "null"; }
 
 private:
@@ -195,6 +202,21 @@ private:
         c.vm.stackBytes = o.stackBytes;
         c.vm.heapMaxBytes = o.heapMaxBytes;
         c.maxCycles = o.maxCycles < 1 ? 1 : static_cast<uint64_t>(o.maxCycles);
+        if (o.cachePolicy != "lru" && o.cachePolicy != "fifo") { err = "unknown cache policy '" + o.cachePolicy + "'"; return false; }
+        if (o.writePolicy != "write-back" && o.writePolicy != "write-through") { err = "unknown write policy '" + o.writePolicy + "'"; return false; }
+        auto cache = [&](bool on, unsigned size, unsigned block, unsigned ways) {
+            CacheConfig k;
+            k.enabled = on;
+            k.sizeBytes = size;
+            k.blockBytes = block;
+            k.ways = ways;
+            k.replacement = o.cachePolicy == "lru" ? CacheReplacement::Lru : CacheReplacement::Fifo;
+            k.write = o.writePolicy == "write-back" ? WritePolicy::WriteBack : WritePolicy::WriteThrough;
+            return k;
+        };
+        c.icache = cache(o.icache, o.icacheSize, o.icacheBlock, o.icacheWays);
+        c.dcache = cache(o.dcache, o.dcacheSize, o.dcacheBlock, o.dcacheWays);
+        c.memoryCycles = o.memoryCycles;
         return true;
     }
 };
@@ -224,7 +246,18 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .field("quantum", &Options::quantum)
         .field("stackBytes", &Options::stackBytes)
         .field("heapMaxBytes", &Options::heapMaxBytes)
-        .field("maxCycles", &Options::maxCycles);
+        .field("maxCycles", &Options::maxCycles)
+        .field("icache", &Options::icache)
+        .field("dcache", &Options::dcache)
+        .field("icacheSize", &Options::icacheSize)
+        .field("icacheBlock", &Options::icacheBlock)
+        .field("icacheWays", &Options::icacheWays)
+        .field("dcacheSize", &Options::dcacheSize)
+        .field("dcacheBlock", &Options::dcacheBlock)
+        .field("dcacheWays", &Options::dcacheWays)
+        .field("cachePolicy", &Options::cachePolicy)
+        .field("writePolicy", &Options::writePolicy)
+        .field("memoryCycles", &Options::memoryCycles);
     class_<Simulator>("Simulator")
         .constructor<>()
         .function("assemble", &Simulator::assemble)
@@ -237,5 +270,6 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .function("setBreakpoints", &Simulator::setBreakpoints)
         .function("predictor", &Simulator::predictor)
         .function("vm", &Simulator::vm)
+        .function("cache", &Simulator::cache)
         .function("listing", &Simulator::listing);
 }
