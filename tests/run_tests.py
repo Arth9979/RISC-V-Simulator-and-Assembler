@@ -287,7 +287,20 @@ def test_assembler(asm, scratch, report, selected):
                 diffs.append("instruction count: got %d, want %d" % (len(got), len(want)))
             report.check(name, diffs)
 
+    name = "assembler/load and store take the offset and base register as separate operands too"
+    if selected(name):
+        forms = {"paren": ".text\nlw x5, 8(x2)\nsw x5, -4(sp)\nlb x6, 0(x7)\n",
+                 "split": ".text\nlw x5 8 x2\nsw x5, -4, sp\nlb x6 0 x7\n"}
+        words = {}
+        for tag, text in forms.items():
+            src, mc = os.path.join(scratch, "mem-%s.asm" % tag), os.path.join(scratch, "mem-%s.mc" % tag)
+            open(src, "w").write(text)
+            r = run([asm, src, mc])
+            words[tag] = read_mc_words(mc) if r.returncode == 0 else r.stderr
+        report.check(name, [] if words["paren"] == words["split"] and len(words["paren"]) == 3 else [str(words)])
+
     bad_inputs = {
+        "split-memory-operand": (".text\nlw x5 8 12\n", 2, "expected a base register"),
         "undefined-label": (".text\nbeq x1, x2, nowhere\n", 2, "undefined symbol"),
         "unknown-instruction": (".text\naddi x1, x0, 1\nfoo x1, x2\n", 3, "unknown instruction 'foo'"),
         "immediate-range": (".text\naddi x1, x0, 2048\n", 2, "out of range"),
@@ -460,6 +473,20 @@ def test_behaviour(sim, scratch, report, selected):
         state, r = simulate(sim, [prog(".text\naddi s0, zero, 1\n.word 0xffffffff\naddi s0, zero, 2\n")], [], scratch)
         p = state["processes"][0] if state else {}
         report.check(name, [] if "illegal instruction" in p.get("reason", "") and p["registers"][8] == 1 else [str(p)])
+
+    name = "behaviour/the legal addresses are the same with and without virtual memory"
+    if selected(name):
+        # 24 bytes of data occupy one 256-byte page: 0x100000fc is legal, 0x10000100 is not, in every mode
+        errors = []
+        for addr, legal in ((0xfc, True), (0x100, False)):
+            p = prog(".data\n.space 24\n.text\nlui s0, 0x10000\nsw s0, %d(s0)\naddi s1, zero, 1\n" % addr)
+            for flags in ([], ["--single-cycle"], ["--vm"], ["--vm", "--single-cycle"]):
+                state, r = simulate(sim, [p], flags, scratch)
+                proc = state["processes"][0] if state else {}
+                ok = proc.get("reason") == "exit" and proc["registers"][9] == 1 if legal else "invalid address" in proc.get("reason", "")
+                if not ok:
+                    errors.append("store to 0x%x with %s: %s" % (0x10000000 + addr, flags or "ideal memory", proc.get("reason")))
+        report.check(name, errors)
 
     name = "behaviour/ebreak stops the run"
     if selected(name):

@@ -120,14 +120,16 @@ bool Machine::load(const std::vector<Program> &programs, std::string &err) {
     programs_ = programs;
     vmm::Config c = cfg_.vm;
     if (!cfg_.virtualMemory) {
-        // Ideal memory: enough 4 KiB frames for every page any process can have, and no costs.
-        c.pageSize = 4096;
+        // Ideal memory: enough frames for every page any process can have, and no costs. The page size stays
+        // the configured one: regions are rounded up to whole pages, so it decides which addresses are legal,
+        // and those must not depend on whether paging is simulated.
         c.tlbEntries = 0;
         c.tlbMissCycles = c.faultCycles = c.writebackCycles = c.switchCycles = 0;
         c.policy = vmm::POLICY_LRU;
         c.trace = false;
         uint64_t pages = 0;
-        auto pagesOf = [](uint64_t bytes) { return (bytes + 4095) / 4096; };
+        const uint64_t ps = c.pageSize ? c.pageSize : 1;
+        auto pagesOf = [ps](uint64_t bytes) { return (bytes + ps - 1) / ps; };
         for (const Program &p : programs)
             pages += pagesOf(4ull * p.text.size()) + pagesOf(p.data.size()) + pagesOf(c.heapMaxBytes) + pagesOf(c.stackBytes) + 1;
         c.numFrames = static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(pages, 2), 65536));

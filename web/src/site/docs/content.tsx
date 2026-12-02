@@ -117,7 +117,8 @@ function Assembly() {
         <li>Immediates: decimal, <C>0x</C> hex, <C>0b</C> binary, or a character such as <C>'c'</C>.</li>
         <li>Symbols, and sums or differences such as <C>table+8</C>.</li>
         <li><C>%hi(sym)</C> and <C>%lo(sym)</C>.</li>
-        <li>Memory operands as <C>offset(reg)</C> or <C>(reg)</C>.</li>
+        <li>Memory operands as <C>offset(reg)</C> or <C>(reg)</C>, or the offset and base register as separate operands: <C>lw x5 8 x2</C>.</li>
+        <li>Operands separated by commas or, in a statement without any comma, by spaces: <C>add x1 x2 x3</C>.</li>
       </ul>
 
       <H2 id="directives">Directives</H2>

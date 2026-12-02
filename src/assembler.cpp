@@ -547,6 +547,18 @@ private:
         throw AsmError("expected a memory operand like 8(x2), got '" + tok + "'");
     }
 
+    // The address operands of a load or store, after the data register: "offset(rs1)", or the offset and
+    // the base register as two operands ("lw x5 8 x2", the format some older course material uses).
+    std::pair<int64_t, int> addressOperands(const Statement &st, const char *usage) {
+        if (st.args.size() == 3) {
+            int r = registerNumber(st.args[2]);
+            if (r < 0) throw AsmError("expected a base register as the third operand of '" + st.name + "', got '" + st.args[2] + "'");
+            return {eval(st.args[1]), r};
+        }
+        arity(st, 2, usage);
+        return memOperand(st.args[1]);
+    }
+
     void arity(const Statement &st, size_t n, const char *usage) {
         if (st.args.size() != n)
             throw AsmError("'" + st.name + "' takes " + std::to_string(n) + " operand" + (n == 1 ? "" : "s") +
@@ -650,13 +662,11 @@ private:
                 arity(st, 3, "rd, rs1, imm");
                 return put(st, op, reg(a[0]), reg(a[1]), 0, eval(a[2]));
             case Format::Load: {
-                arity(st, 2, "rd, offset(rs1)");
-                auto m = memOperand(a[1]);
+                auto m = addressOperands(st, "rd, offset(rs1)");
                 return put(st, op, reg(a[0]), m.second, 0, m.first);
             }
             case Format::S: {
-                arity(st, 2, "rs2, offset(rs1)");
-                auto m = memOperand(a[1]);
+                auto m = addressOperands(st, "rs2, offset(rs1)");
                 return put(st, op, 0, m.second, reg(a[0]), m.first);
             }
             case Format::B:
