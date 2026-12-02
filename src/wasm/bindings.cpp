@@ -8,7 +8,8 @@
 //   sim.state(includeEvents)                -> the same JSON as `rvsim --json`
 //   sim.memory(pid, addr, words)            -> [word, ...]
 //   sim.events(start, max)                  -> {total, events: [...]}
-//   sim.setBreakpoints(UIntList of pcs)     pause when one of them is fetched; kept across load()
+//   sim.setBreakpoints(UIntList of pcs)     pause when one of them is fetched, in any process; kept across load()
+//   sim.setProcessBreakpoints(pids, pcs)    the same, each address only in its process (pid 0: any)
 //   sim.predictor(), sim.vm(), sim.listing(pid)
 //
 // Every method returns a JSON string; the caller parses it. Options are a plain object whose fields
@@ -144,7 +145,12 @@ public:
     }
 
     void setBreakpoints(const std::vector<unsigned> &pcs) {
-        breakpoints_.assign(pcs.begin(), pcs.end());
+        setProcessBreakpoints(std::vector<unsigned>(pcs.size(), 0), pcs);
+    }
+
+    void setProcessBreakpoints(const std::vector<unsigned> &pids, const std::vector<unsigned> &pcs) {
+        breakpoints_.clear();
+        for (size_t i = 0; i < pcs.size() && i < pids.size(); i++) breakpoints_.push_back({static_cast<int>(pids[i]), pcs[i]});
         if (machine_) machine_->setBreakpoints(breakpoints_);
     }
 
@@ -155,7 +161,7 @@ public:
 
 private:
     std::unique_ptr<Machine> machine_;
-    std::vector<uint32_t> breakpoints_;
+    std::vector<Breakpoint> breakpoints_;
 
     std::string advance(uint64_t n) {
         if (!machine_) return errorJson("no program loaded");
@@ -268,6 +274,7 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .function("memory", &Simulator::memory)
         .function("events", &Simulator::events)
         .function("setBreakpoints", &Simulator::setBreakpoints)
+        .function("setProcessBreakpoints", &Simulator::setProcessBreakpoints)
         .function("predictor", &Simulator::predictor)
         .function("vm", &Simulator::vm)
         .function("cache", &Simulator::cache)

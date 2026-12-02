@@ -169,6 +169,12 @@ private:
 };
 
 enum class Status { Running, Finished, Breakpoint, CycleLimit };
+
+struct Breakpoint {
+    int pid = 0;           // 0: any process
+    uint32_t pc = 0;
+    bool operator<(const Breakpoint &o) const { return pid != o.pid ? pid < o.pid : pc < o.pc; }
+};
 const char *statusName(Status s);
 
 class Machine {
@@ -183,9 +189,14 @@ public:
     Status run(uint64_t maxSteps = ~0ull);          // until finished, a breakpoint, or the cycle limit
 
     // Pause when an instruction at one of these addresses is fetched (pipeline) or is about to execute
-    // (single-cycle). The next step() resumes.
-    void setBreakpoints(const std::vector<uint32_t> &pcs) { breakpoints_ = std::set<uint32_t>(pcs.begin(), pcs.end()); }
-    const std::set<uint32_t> &breakpoints() const { return breakpoints_; }
+    // (single-cycle). The next step() resumes. Every process's code starts at address 0, so a breakpoint
+    // names its process; pid 0 means any process.
+    void setBreakpoints(const std::vector<Breakpoint> &bps) { breakpoints_ = std::set<Breakpoint>(bps.begin(), bps.end()); }
+    void setBreakpoints(const std::vector<uint32_t> &pcs) {
+        breakpoints_.clear();
+        for (uint32_t pc : pcs) breakpoints_.insert({0, pc});
+    }
+    const std::set<Breakpoint> &breakpoints() const { return breakpoints_; }
     Status status() const { return status_; }
 
     // ---- inspection
@@ -218,7 +229,7 @@ private:
     CycleInfo last_;
     std::vector<Event> log_;
     Status status_ = Status::Running;
-    std::set<uint32_t> breakpoints_;
+    std::set<Breakpoint> breakpoints_;
 
     // CPU state of the running process
     int pid_ = 0;

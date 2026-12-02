@@ -211,8 +211,11 @@ Status Machine::step() {
     stats_.cacheStallCycles += pendingCacheStall_;
     if (status_ == Status::Running && !breakpoints_.empty()) {
         const Slot &f = last_.stage[static_cast<int>(Stage::IF)];
-        bool hit = cfg_.model == CpuModel::Pipelined ? f.valid && f.trap == Trap::None && breakpoints_.count(f.pc)
-                                                     : breakpoints_.count(pc_) != 0;
+        // pipeline: the instruction fetched this cycle, by the process that was running when it started;
+        // single-cycle: the next instruction of the current process
+        auto armed = [&](int pid, uint32_t pc) { return breakpoints_.count({0, pc}) || breakpoints_.count({pid, pc}); };
+        bool hit = cfg_.model == CpuModel::Pipelined ? f.valid && f.trap == Trap::None && armed(last_.pid, f.pc)
+                                                     : armed(pid_, pc_);
         if (hit) {
             status_ = Status::Breakpoint;
             last_.breakpoint = true;

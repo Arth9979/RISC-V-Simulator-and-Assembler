@@ -122,6 +122,22 @@ try {
     const none = new Module.UIntList();
     sim.setBreakpoints(none);
     none.delete();
+
+    // Per-process breakpoints: both processes run code from address 0; one set in pid 2 must not stop pid 1.
+    const two = ["iso_a", "iso_b"].map((p) => readFileSync(join(root, "tests", "vm_programs", p + ".asm"), "utf8"));
+    const uints = (values) => { const l = new Module.UIntList(); for (const v of values) l.push_back(v); return l; };
+    const pids = uints([2]), pcs = uints([0x4]);
+    sim.setProcessBreakpoints(pids, pcs);
+    pids.delete();
+    pcs.delete();
+    JSON.parse(sim.load(list(two), list(["a", "b"]), { ...defaults, quantum: 5 }));
+    const hit = JSON.parse(sim.run(1e9));
+    const at = hit.cycles.at(-1);
+    report("process breakpoints stop only in their process", hit.status === "breakpoint" && at.pid === 2 && at.stages.IF.pc === 0x4
+      ? [] : [`${hit.status}, pid ${at?.pid}, pc ${at?.stages.IF.pc}`]);
+    const empty = uints([]);
+    sim.setProcessBreakpoints(empty, empty);
+    empty.delete();
   }
   // Every cycle, including the datapath signals, matches the native --trace output.
   for (const [name, [options, flags]] of Object.entries({ fwd: configs.fwd, nofwd: configs.nofwd, "vm-lru": configs["vm-lru"], cache: configs.cache, "cache-wt-vm": configs["cache-wt-vm"] })) {
