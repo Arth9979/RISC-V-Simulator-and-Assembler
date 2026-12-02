@@ -110,6 +110,41 @@ export interface PredictorUpdate {
   mispredicted: boolean
 }
 
+// ---- the pipelined datapath during one cycle (src/report.cpp writeDatapath)
+export interface ControlSignals {
+  regWrite: boolean
+  memRead: boolean
+  memWrite: boolean
+  branch: boolean
+  jump: boolean
+  srcA: 'rs1' | 'pc' | 'zero'
+  srcB: 'rs2' | 'imm'
+  result: 'alu' | 'mem' | 'pc+4'
+  aluOp: string             // '' when the ALU is not used
+}
+
+export type ForwardSelect = 0 | 1 | 2   // 0: the pipeline register's value, 1: EX/MEM, 2: MEM/WB
+
+export interface Datapath {
+  pcSrc: 'pc+4' | 'btb' | 'ex' | 'hold' | 'trap'
+  nextPc: number
+  hazard: { stall: boolean; flush: boolean; trap: boolean }
+  if?: { pc: number; pcPlus4: number; predicted: number; btbHit: boolean; instr?: number }
+  id?: { pc: number; instr: number; rd: number; rs1: number; rs2: number; imm: number; rs1Value?: number; rs2Value?: number; control: ControlSignals }
+  ex?: {
+    pc: number; pcPlus4: number; rd: number; rs1: number; rs2: number; imm: number
+    rs1Read: number; rs2Read: number; forwardA: ForwardSelect; forwardB: ForwardSelect
+    rs1Value: number; rs2Value: number; srcA: number; srcB: number; aluResult: number
+    branchTarget: number; nextPc: number; predicted: number; taken: boolean; mispredicted: boolean
+    control: ControlSignals
+  }
+  mem?: {
+    pc: number; rd: number; pcPlus4: number; aluResult: number; rs2Read: number; forwardStore: boolean; writeData: number
+    readData?: number; loaded?: number; addr?: number; size?: number; trap?: boolean; control: ControlSignals
+  }
+  wb?: { pc: number; rd: number; result: number; regWrite: boolean; resultSrc: 'alu' | 'mem' | 'pc+4' }
+}
+
 export interface Cycle {
   cycle: number
   pid: number
@@ -122,6 +157,7 @@ export interface Cycle {
   mem?: MemAccess
   bp?: PredictorUpdate
   events: SimEvent[]
+  datapath?: Datapath        // pipelined CPU only
 }
 
 export interface StepResult {

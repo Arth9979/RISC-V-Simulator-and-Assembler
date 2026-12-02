@@ -81,6 +81,29 @@ struct ExecResult {
 // rs1v / rs2v are the operand register values.
 ExecResult execute(const Inst &in, uint32_t pc, uint32_t rs1v, uint32_t rs2v);
 
+// ---- control signals of the pipelined datapath (shown by the web app's datapath view)
+// The datapath this describes: the ALU's first operand is rs1, the pc (auipc) or zero (lui); its second
+// is rs2 or the immediate. Branches compare in the ALU and take their target from a separate pc + imm
+// adder, as does jal; jalr's target comes from the ALU. Jumps write back pc + 4.
+enum class SrcA : uint8_t { Rs1, Pc, Zero };
+enum class SrcB : uint8_t { Rs2, Imm };
+enum class ResultSrc : uint8_t { Alu, Mem, PcPlus4 };
+
+struct Control {
+    bool regWrite = false, memRead = false, memWrite = false, branch = false, jump = false;
+    SrcA srcA = SrcA::Rs1;
+    SrcB srcB = SrcB::Rs2;
+    ResultSrc result = ResultSrc::Alu;
+    const char *aluOp = "";      // "ADD", "SUB", ...; empty when the ALU is not used
+};
+
+Control control(Op op);
+const char *srcAName(SrcA s);
+const char *srcBName(SrcB s);
+const char *resultSrcName(ResultSrc r);
+// What the ALU itself outputs for this instruction (for a branch: the comparison it performs).
+uint32_t aluOutput(const Inst &in, uint32_t pc, uint32_t a, uint32_t b);
+
 // Encode an instruction; operands that the format does not use are ignored. The caller checks ranges
 // (see immFits) - out-of-range immediates are silently truncated here.
 uint32_t encode(Op op, unsigned rd, unsigned rs1, unsigned rs2, int32_t imm);

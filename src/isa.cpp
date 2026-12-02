@@ -167,6 +167,66 @@ bool writesRd(Op op) {
     }
 }
 
+Control control(Op op) {
+    Control c;
+    const Kind k = kindOf(op);
+    c.regWrite = writesRd(op);
+    switch (info(op).format) {
+        case Format::I: case Format::Shift: case Format::Load: case Format::S: c.srcB = SrcB::Imm; break;
+        default: break;
+    }
+    switch (op) {
+        case Op::Add: case Op::Addi: c.aluOp = "ADD"; break;
+        case Op::Sub: c.aluOp = "SUB"; break;
+        case Op::Sll: case Op::Slli: c.aluOp = "SLL"; break;
+        case Op::Slt: case Op::Slti: c.aluOp = "SLT"; break;
+        case Op::Sltu: case Op::Sltiu: c.aluOp = "SLTU"; break;
+        case Op::Xor: case Op::Xori: c.aluOp = "XOR"; break;
+        case Op::Srl: case Op::Srli: c.aluOp = "SRL"; break;
+        case Op::Sra: case Op::Srai: c.aluOp = "SRA"; break;
+        case Op::Or: case Op::Ori: c.aluOp = "OR"; break;
+        case Op::And: case Op::Andi: c.aluOp = "AND"; break;
+        case Op::Mul: c.aluOp = "MUL"; break;
+        case Op::Mulh: c.aluOp = "MULH"; break;
+        case Op::Mulhsu: c.aluOp = "MULHSU"; break;
+        case Op::Mulhu: c.aluOp = "MULHU"; break;
+        case Op::Div: c.aluOp = "DIV"; break;
+        case Op::Divu: c.aluOp = "DIVU"; break;
+        case Op::Rem: c.aluOp = "REM"; break;
+        case Op::Remu: c.aluOp = "REMU"; break;
+        case Op::Beq: case Op::Bne: c.aluOp = "SUB"; break;
+        case Op::Blt: case Op::Bge: c.aluOp = "SLT"; break;
+        case Op::Bltu: case Op::Bgeu: c.aluOp = "SLTU"; break;
+        case Op::Lui: c.aluOp = "ADD"; c.srcA = SrcA::Zero; c.srcB = SrcB::Imm; break;
+        case Op::Auipc: c.aluOp = "ADD"; c.srcA = SrcA::Pc; c.srcB = SrcB::Imm; break;
+        case Op::Jalr: c.aluOp = "ADD"; c.srcB = SrcB::Imm; break;
+        default: break;
+    }
+    if (k == Kind::Load) { c.aluOp = "ADD"; c.memRead = true; c.result = ResultSrc::Mem; }
+    if (k == Kind::Store) { c.aluOp = "ADD"; c.memWrite = true; }
+    if (k == Kind::Branch) c.branch = true;
+    if (k == Kind::Jump) { c.jump = true; c.result = ResultSrc::PcPlus4; }
+    return c;
+}
+
+const char *srcAName(SrcA s) { return s == SrcA::Rs1 ? "rs1" : s == SrcA::Pc ? "pc" : "zero"; }
+const char *srcBName(SrcB s) { return s == SrcB::Rs2 ? "rs2" : "imm"; }
+const char *resultSrcName(ResultSrc r) { return r == ResultSrc::Alu ? "alu" : r == ResultSrc::Mem ? "mem" : "pc+4"; }
+
+uint32_t aluOutput(const Inst &in, uint32_t pc, uint32_t a, uint32_t b) {
+    switch (in.op) {
+        case Op::Beq: case Op::Bne: return a - b;
+        case Op::Blt: case Op::Bge: return static_cast<int32_t>(a) < static_cast<int32_t>(b);
+        case Op::Bltu: case Op::Bgeu: return a < b;
+        case Op::Jalr: return a + static_cast<uint32_t>(in.imm);
+        case Op::Jal: case Op::Fence: case Op::Ecall: case Op::Ebreak: case Op::Illegal: return 0;
+        default: {
+            ExecResult r = execute(in, pc, a, b);
+            return kindOf(in.op) == Kind::Load || kindOf(in.op) == Kind::Store ? r.addr : r.value;
+        }
+    }
+}
+
 unsigned accessSize(Op op) {
     switch (op) {
         case Op::Lb: case Op::Lbu: case Op::Sb: return 1;

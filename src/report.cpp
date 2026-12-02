@@ -55,6 +55,75 @@ void writeSlot(Json &j, const Slot &s) {
     j.endObject();
 }
 
+void writeControl(Json &j, const Control &c) {
+    j.key("control").beginObject().field("regWrite", c.regWrite).field("memRead", c.memRead).field("memWrite", c.memWrite)
+        .field("branch", c.branch).field("jump", c.jump).field("srcA", srcAName(c.srcA)).field("srcB", srcBName(c.srcB))
+        .field("result", resultSrcName(c.result)).field("aluOp", c.aluOp).endObject();
+}
+
+// 0: the pipeline register's own value, 1: EX/MEM, 2: MEM/WB
+int forwardSelect(const CycleInfo &ci, Stage to, uint8_t reg) {
+    for (const Forward &f : ci.forwards)
+        if (f.to == to && f.reg == reg) return f.from == Stage::MEM ? 1 : 2;
+    return 0;
+}
+
+// Every signal of the pipelined datapath during this cycle (see Control in isa.hpp for the datapath).
+void writeDatapath(Json &j, const CycleInfo &ci) {
+    const Slot &f = ci.stage[0], &d = ci.stage[1], &e = ci.stage[2], &m = ci.stage[3], &w = ci.stage[4];
+    auto ok = [](const Slot &s) { return s.valid && s.trap == Trap::None; };
+    const char *pcSrc = ci.trapTaken ? "trap" : ci.flushed ? "ex" : ci.stalled || !f.valid ? "hold"
+                      : f.predicted != f.pc + 4 ? "btb" : "pc+4";
+    j.key("datapath").beginObject().field("pcSrc", pcSrc).field("nextPc", ci.pc);
+    j.key("hazard").beginObject().field("stall", ci.stalled).field("flush", ci.flushed).field("trap", ci.trapTaken).endObject();
+    if (f.valid) {
+        j.key("if").beginObject().field("pc", f.pc).field("pcPlus4", f.pc + 4).field("predicted", f.predicted).field("btbHit", f.btbHit);
+        if (f.trap == Trap::None || f.trap == Trap::Ecall || f.trap == Trap::Ebreak || f.trap == Trap::Illegal) j.field("instr", f.in.raw);
+        j.endObject();
+    }
+    if (d.valid && d.trap != Trap::FetchFault && d.trap != Trap::MisalignedFetch && d.trap != Trap::EndOfProgram) {
+        j.key("id").beginObject().field("pc", d.pc).field("instr", d.in.raw).field("rd", static_cast<int>(d.in.rd))
+            .field("rs1", static_cast<int>(d.in.rs1)).field("rs2", static_cast<int>(d.in.rs2)).field("imm", static_cast<uint32_t>(d.in.imm));
+        if (!ci.stalled && d.trap == Trap::None) j.field("rs1Value", d.a).field("rs2Value", d.b);
+        writeControl(j, control(d.in.op));
+        j.endObject();
+    }
+    if (ok(e)) {
+        const Control c = control(e.in.op);
+        const uint32_t srcA = c.srcA == SrcA::Rs1 ? e.a : c.srcA == SrcA::Pc ? e.pc : 0;
+        const uint32_t srcB = c.srcB == SrcB::Rs2 ? e.b : static_cast<uint32_t>(e.in.imm);
+        j.key("ex").beginObject().field("pc", e.pc).field("pcPlus4", e.pc + 4).field("rd", static_cast<int>(e.in.rd))
+            .field("rs1", static_cast<int>(e.in.rs1)).field("rs2", static_cast<int>(e.in.rs2)).field("imm", static_cast<uint32_t>(e.in.imm))
+            .field("rs1Read", ci.exReadA).field("rs2Read", ci.exReadB)
+            .field("forwardA", readsRs1(e.in.op) ? forwardSelect(ci, Stage::EX, e.in.rs1) : 0)
+            .field("forwardB", readsRs2(e.in.op) ? forwardSelect(ci, Stage::EX, e.in.rs2) : 0)
+            .field("rs1Value", e.a).field("rs2Value", e.b).field("srcA", srcA).field("srcB", srcB)
+            .field("aluResult", aluOutput(e.in, e.pc, e.a, e.b))
+            .field("branchTarget", e.pc + static_cast<uint32_t>(e.in.imm))
+            .field("nextPc", e.ex.nextPc).field("predicted", e.predicted).field("taken", e.ex.taken).field("mispredicted", e.mispredicted);
+        writeControl(j, c);
+        j.endObject();
+    }
+    if (m.valid && (m.trap == Trap::None || ci.trapTaken)) {
+        const Control c = control(m.in.op);
+        j.key("mem").beginObject().field("pc", m.pc).field("rd", static_cast<int>(m.in.rd)).field("pcPlus4", m.pc + 4)
+            .field("aluResult", aluOutput(m.in, m.pc, m.a, m.b)).field("rs2Read", ci.memReadB)
+            .field("forwardStore", c.memWrite ? forwardSelect(ci, Stage::MEM, m.in.rs2) != 0 : false)
+            .field("writeData", m.b);
+        if (ci.mem.valid && !ci.mem.write) j.field("readData", ci.mem.value).field("loaded", m.result);
+        if (ci.mem.valid) j.field("addr", ci.mem.addr).field("size", ci.mem.size);
+        if (ci.trapTaken) j.field("trap", true);
+        writeControl(j, c);
+        j.endObject();
+    }
+    if (ok(w)) {
+        const Control c = control(w.in.op);
+        j.key("wb").beginObject().field("pc", w.pc).field("rd", static_cast<int>(w.in.rd)).field("result", w.result)
+            .field("regWrite", c.regWrite).field("resultSrc", resultSrcName(c.result)).endObject();
+    }
+    j.endObject();
+}
+
 }  // namespace
 
 std::vector<MemoryRange> defaultMemoryRanges() {
@@ -152,6 +221,7 @@ std::string cycleJson(const CycleInfo &ci) {
     j.key("events").beginArray();
     for (const Event &e : ci.events) writeEvent(j, e);
     j.endArray();
+    if (ci.pipelined) writeDatapath(j, ci);
     j.endObject();
     return j.str();
 }

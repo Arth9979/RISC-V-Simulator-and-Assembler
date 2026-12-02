@@ -488,6 +488,41 @@ def test_behaviour(sim, scratch, report, selected):
                     errors.append("store to 0x%x with %s: %s" % (0x10000000 + addr, flags or "ideal memory", proc.get("reason")))
         report.check(name, errors)
 
+    name = "behaviour/trace datapath: forwarding selects, stall, store forwarding, redirect and write-back"
+    if selected(name):
+        trace = os.path.join(scratch, "datapath.jsonl")
+        simulate(sim, [os.path.join(ROOT, "examples", "hazards.asm"), "--trace", trace], [], scratch)
+        by_text = {}
+        for line in open(trace):
+            c = json.loads(line)
+            by_text.setdefault(c["stages"]["EX"].get("text"), c)
+            if c["stages"]["MEM"].get("text"):
+                by_text.setdefault("MEM " + c["stages"]["MEM"]["text"], c)
+        cyc = list(map(json.loads, open(trace)))
+        errors = []
+        def want(label, got, expected):
+            if got != expected:
+                errors.append("%s: got %r, want %r" % (label, got, expected))
+        ex = by_text["add x7, x6, x5"]["datapath"]["ex"]
+        want("add x7 forwards", (ex["forwardA"], ex["forwardB"], ex["aluResult"]), (1, 2, 15))
+        ex = by_text["add x29, x28, x28"]["datapath"]["ex"]
+        want("load-use operand", (ex["forwardA"], ex["rs1Value"], ex["control"]["aluOp"]), (2, 42, "ADD"))
+        ex = by_text["auipc x8, 0x10000"]["datapath"]["ex"]
+        want("auipc sources", (ex["control"]["srcA"], ex["control"]["srcB"], ex["srcA"]), ("pc", "imm", 0))
+        mem = by_text["MEM sw x30, 0(x8)"]["datapath"]["mem"]
+        want("store forwarding", (mem["forwardStore"], mem["writeData"], mem["control"]["memWrite"]), (True, 42, True))
+        stalls = [c for c in cyc if c["datapath"]["hazard"]["stall"]]
+        want("stall cycles", [(c["datapath"]["pcSrc"], c["stages"]["ID"].get("text")) for c in stalls], [("hold", "add x29, x28, x28")])
+        flush = [c for c in cyc if c["datapath"]["hazard"]["flush"]]
+        want("redirect", [(c["datapath"]["pcSrc"], c["datapath"]["nextPc"], c["datapath"]["ex"]["mispredicted"]) for c in flush], [("ex", 0x2C, True)])
+        wb = [c["datapath"]["wb"] for c in cyc if "wb" in c["datapath"] and c["datapath"]["wb"]["rd"] == 28]
+        want("load write-back", [(w["resultSrc"], w["result"]) for w in wb], [("mem", 42)])
+        single = os.path.join(scratch, "datapath1.jsonl")
+        simulate(sim, [os.path.join(ROOT, "examples", "hazards.asm"), "--trace", single], ["--single-cycle"], scratch)
+        if any("datapath" in json.loads(l) for l in open(single)):
+            errors.append("the single-cycle CPU should not report a pipelined datapath")
+        report.check(name, errors)
+
     name = "behaviour/ebreak stops the run"
     if selected(name):
         state, r = simulate(sim, [prog(".text\naddi s0, zero, 1\nebreak\naddi s0, zero, 2\n")], [], scratch)
