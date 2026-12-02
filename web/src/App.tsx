@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  ChevronsRight, Code2, Download, FastForward, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, RotateCcw,
+  BookOpen, ChevronsRight, Code2, Download, FastForward, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, RotateCcw,
   Settings, StepForward, Sun, Terminal,
 } from 'lucide-react'
 import { Editor, type EditorApi } from './editor/Editor'
@@ -19,6 +19,7 @@ import { EventsView } from './views/EventsView'
 import { SettingsDrawer } from './views/SettingsDrawer'
 import { Button, cn, CountBadge, IconButton, Kbd, Modal, Pill, Tip, TooltipProvider } from './ui/primitives'
 import { Split } from './ui/Split'
+import { COMPACT, useMedia } from './ui/useMedia'
 
 const STORAGE_SOURCE = 'rvsim.source'
 const STORAGE_NAME = 'rvsim.filename'
@@ -101,7 +102,8 @@ export default function App() {
   const [source, setSource] = useState(() => readStorage(STORAGE_SOURCE) ?? EXAMPLES[0]?.source ?? '.text\n')
   const [fileName, setFileName] = useState(() => readStorage(STORAGE_NAME) ?? 'program.asm')
   const [baseline, setBaseline] = useState(source) // last program loaded from an example or a file
-  const [pendingReplace, setPendingReplace] = useState<{ source: string; name: string } | null>(null)
+  const [pendingReplace, setPendingReplace] = useState<{ source: string; name: string; options?: Options } | null>(null)
+  const compact = useMedia(COMPACT)
   const [breakpoints, setBreakpoints] = useState<number[]>(() => readJson(STORAGE_BREAKPOINTS, []))
   const [options, setOptions] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...readJson<Partial<Options>>(STORAGE_OPTIONS, {}) }))
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
@@ -254,20 +256,34 @@ export default function App() {
   }
 
   // ---------------------------------------------------------------- programs: examples and files
-  const replaceSource = (next: string, name: string) => {
-    if (source !== baseline && source.trim() && source !== next) {
-      setPendingReplace({ source: next, name })
+  const replaceSource = (next: string, name: string, opts?: Options, edited = source !== baseline) => {
+    if (edited && source.trim() && source !== next) {
+      setPendingReplace({ source: next, name, options: opts })
       return
     }
-    doReplace(next, name)
+    doReplace(next, name, opts)
   }
-  const doReplace = (next: string, name: string) => {
+  const doReplace = (next: string, name: string, opts?: Options) => {
     setSource(next)
     setBaseline(next)
     setFileName(name)
     setBreakpoints([])
-    if (sidebar === 'closed') setSidebar('code')
+    if (opts) setOptions(opts)
+    if (sidebar === 'closed' && !compact) setSidebar('code')
   }
+
+  // Links from the website open an example with its recommended settings: /app/?example=<id>
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const ex = EXAMPLES.find((x) => x.id === params.get('example'))
+    if (!ex) return
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+    // the program kept from the last visit counts as unsaved work unless it is one of the examples
+    const own = !EXAMPLES.some((x) => x.source === source)
+    replaceSource(ex.source, `${ex.id}.asm`, { ...DEFAULT_OPTIONS, ...ex.options }, own)
+    // runs once, on the first render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const openFile = async (f: File) => {
     if (f.size > 2 << 20) {
       setError(`${f.name} is larger than 2 MB; that is not an assembly program.`)
@@ -419,14 +435,14 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-screen min-h-[600px] flex-col">
+      <div className="flex h-dvh min-h-[480px] flex-col">
         {/* ---------------------------------------------------------- control bar */}
-        <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
-          <div className="flex items-center gap-2 pr-1">
-            <div className="num flex size-6 items-center justify-center rounded border border-line-strong text-[10px] font-semibold text-fg">RV</div>
+        <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface px-3 py-1.5 md:h-11 md:flex-nowrap md:py-0">
+          <a href="../" className="flex items-center gap-2 pr-1" title="RISC-V Simulator home">
+            <span className="num flex size-6 items-center justify-center rounded border border-line-strong text-[10px] font-semibold text-fg">RV</span>
             <h1 className="hidden text-[13px] font-medium whitespace-nowrap 2xl:block">RISC-V Simulator</h1>
-          </div>
-          <select className="control w-40" value="" aria-label="Open an example program"
+          </a>
+          <select className="control w-36 min-w-0 md:w-40" value="" aria-label="Open an example program"
                   onChange={(e) => {
                     const ex = EXAMPLES.find((x) => x.id === e.target.value)
                     if (ex) replaceSource(ex.source, `${ex.id}.asm`)
@@ -444,8 +460,8 @@ export default function App() {
                      e.target.value = ''
                    }} />
           </div>
-          <div className="h-5 w-px bg-line" aria-hidden />
-          <div className="flex items-center gap-1">
+          <div className="hidden h-5 w-px bg-line md:block" aria-hidden />
+          <div className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto border-t border-line-subtle px-3 pt-1.5 md:order-none md:mx-0 md:w-auto md:overflow-visible md:border-0 md:p-0">
             <Tip content={<>Assemble and restart <Kbd>Shift+F5</Kbd></>}><Button icon={RotateCcw} onClick={reset} disabled={busy !== 'idle'}>Reset</Button></Tip>
             <Tip content={<>One clock cycle <Kbd>F10</Kbd></>}><Button icon={StepForward} onClick={() => step(1)} disabled={!canStep}>Step</Button></Tip>
             <Tip content={<>Ten clock cycles <Kbd>Shift+F10</Kbd></>}><Button icon={ChevronsRight} onClick={() => step(10)} disabled={!canStep}>10</Button></Tip>
@@ -463,14 +479,18 @@ export default function App() {
               <span className="num w-8">{speed}/s</span>
             </label>
           </div>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex items-center gap-1 md:gap-3">
             {statusPill}
             <div className="num hidden gap-3 text-xs text-fg-3 sm:flex">
               <span>cycle <span className="text-fg">{(stats?.cycles ?? 0).toLocaleString()}</span></span>
               <span>CPI <span className="text-fg">{stats?.instructions ? stats.cpi.toFixed(2) : '–'}</span></span>
             </div>
-            <div className="h-5 w-px bg-line" aria-hidden />
-            <IconButton icon={Keyboard} label="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)} />
+            <div className="hidden h-5 w-px bg-line md:block" aria-hidden />
+            <a href="../docs/" aria-label="Documentation" title="Documentation"
+               className="inline-flex size-7 shrink-0 items-center justify-center rounded text-fg-2 transition-colors hover:bg-hover hover:text-fg">
+              <BookOpen className="size-4" strokeWidth={1.75} aria-hidden />
+            </a>
+            <IconButton icon={Keyboard} label="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)} className="hidden md:inline-flex" />
             <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
                         onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
             <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
@@ -497,6 +517,8 @@ export default function App() {
               </nav>
               <div className="min-w-0 flex-1">{workspace}</div>
             </>
+          ) : compact ? (
+            <div className="min-w-0 flex-1">{sidebarPanel}</div>
           ) : (
             <Split id="shell" initial={0.32} minFirst={280} minSecond={420}>
               {sidebarPanel}
@@ -531,7 +553,7 @@ export default function App() {
              footer={<>
                <Button onClick={() => { saveFile(); }}>Save a copy first</Button>
                <Button onClick={() => setPendingReplace(null)}>Cancel</Button>
-               <Button variant="primary" onClick={() => { doReplace(pendingReplace!.source, pendingReplace!.name); setPendingReplace(null) }}>Replace</Button>
+               <Button variant="primary" onClick={() => { doReplace(pendingReplace!.source, pendingReplace!.name, pendingReplace!.options); setPendingReplace(null) }}>Replace</Button>
              </>}>
         <p className="text-xs leading-5 text-fg-2">
           The editor has changes that are not saved to a file. Opening <span className="num text-fg">{pendingReplace?.name}</span> replaces them.

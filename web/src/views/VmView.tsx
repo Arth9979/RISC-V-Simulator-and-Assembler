@@ -40,7 +40,7 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
   const used = vm.frames.filter((f) => f.allocated).length
   const tlbTotal = stats ? stats.tlbHits + stats.tlbMisses : 0
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
+    <div className="flex min-h-0 flex-col gap-2 md:h-full">
       <div className="num flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-2">
         <span><span className="text-fg">{vm.pageSize}</span> B pages</span>
         <span><span className="text-fg">{vm.frames.length}</span> frames</span>
@@ -50,8 +50,8 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
         {stats && <span>dirty write-backs <span className={stats.writebacks ? 'text-tamber' : 'text-fg'}>{stats.writebacks.toLocaleString()}</span></span>}
         {exited && <span className="ml-auto text-tamber">Program exited: frames released; page table shown as at exit</span>}
       </div>
-      <div className="min-h-0 flex-1">
-      <Split id="vm" orientation="vertical" initial={0.55} minFirst={140} minSecond={120}>
+      <div className="md:min-h-0 md:flex-1">
+      <Split id="vm" orientation="vertical" initial={0.55} minFirst={140} minSecond={120} stacked={['auto', '60vh']}>
       <Split id="vm-top" initial={0.6} minFirst={240} minSecond={220}>
         <Section title="Physical frames" className="h-full" actions={<CountBadge>{used} / {vm.frames.length} used</CountBadge>}>
           <Frames vm={vm} prev={prevVm} regionOf={regionOf} />

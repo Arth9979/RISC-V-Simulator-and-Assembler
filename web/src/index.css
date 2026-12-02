@@ -4,8 +4,8 @@
    Utilities: bg-canvas/surface/elevated/hover, border-line-subtle/line/line-strong, text-fg/fg-2/fg-3,
    bg-accent + text-accent-fg, and tone colours t{blue,green,amber,purple,teal,red,slate} (+ "-bg"). */
 @theme inline {
-  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "IBM Plex Mono", "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-sans: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "IBM Plex Mono", "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
 
@@ -260,4 +260,74 @@
 .flash-change { animation: flash-change 0.6s ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
   .flash-read, .flash-write, .flash-bad, .flash-change { animation-duration: 0s; }
+}
+
+/* ---------------------------------------------------------------- website pages (src/site) */
+@layer components {
+  .site {
+    @apply text-[15px] leading-relaxed;
+    font-feature-settings: "cv11", "ss01";
+  }
+  .btn-primary {
+    @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-accent font-medium whitespace-nowrap text-accent-fg
+      transition-opacity hover:opacity-90;
+  }
+  .btn-secondary {
+    @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-line font-medium whitespace-nowrap text-fg
+      transition-colors hover:border-line-strong hover:bg-hover;
+  }
+  .eyebrow {
+    @apply font-mono text-xs tracking-wide text-fg-3 uppercase;
+  }
+
+  /* documentation prose */
+  .prose-doc {
+    @apply text-[15px] leading-7 text-fg-2;
+  }
+  .prose-doc > * + * {
+    @apply mt-4;
+  }
+  .prose-doc h1 {
+    @apply text-3xl font-semibold tracking-tight text-fg;
+  }
+  .prose-doc h2 {
+    @apply mt-12 scroll-mt-24 border-t border-line-subtle pt-8 text-xl font-semibold tracking-tight text-fg;
+  }
+  .prose-doc h3 {
+    @apply mt-8 scroll-mt-24 text-base font-semibold text-fg;
+  }
+  .prose-doc strong {
+    @apply font-semibold text-fg;
+  }
+  .prose-doc a:not(.btn-secondary):not(.btn-primary) {
+    @apply text-fg underline decoration-line-strong underline-offset-[3px] hover:decoration-fg;
+  }
+  .prose-doc ul {
+    @apply list-disc space-y-1.5 pl-5 marker:text-fg-3;
+  }
+  .prose-doc ol {
+    @apply list-decimal space-y-1.5 pl-5 marker:text-fg-3;
+  }
+  .prose-doc :not(pre) > code {
+    @apply rounded-[4px] border border-line-subtle bg-surface px-1 py-px text-[0.85em] text-fg;
+  }
+  .doc-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+  .doc-table th {
+    @apply border-b border-line px-3 py-2 text-xs font-medium whitespace-nowrap text-fg-2;
+  }
+  .doc-table td {
+    @apply border-b border-line-subtle px-3 py-2 align-top text-fg-2;
+  }
+  .doc-table td:first-child,
+  .doc-table th:first-child {
+    @apply pl-0;
+  }
+  .doc-table tr:last-child td {
+    @apply border-b-0;
+  }
+  .doc-table code {
+    @apply font-mono text-[13px] whitespace-nowrap text-fg tabular-nums;
+  }
 }
