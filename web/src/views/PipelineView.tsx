@@ -6,6 +6,7 @@ import { STAGES, type Cycle, type ProcessState, type Region, type StageName } fr
 import { Button, cn, EmptyState, Pill, Section, Segmented } from '../ui/primitives'
 import { EVENT_TONE, STAGE_TONE, TONE, type Tone } from '../ui/semantics'
 import { Split } from '../ui/Split'
+import { COMPACT, useMedia } from '../ui/useMedia'
 
 const STAGE_TITLE: Record<StageName, string> = { IF: 'Fetch', ID: 'Decode', EX: 'Execute', MEM: 'Memory', WB: 'Write back' }
 
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export function PipelineView({ cycle, history, singleCycle, proc, regions, radix, onRadix, onShowAddress }: Props) {
+  const compact = useMedia(COMPACT)
   const stages = (
     <Section title={singleCycle ? 'Single-cycle CPU' : 'Stages'} className="h-full"
              actions={cycle && <span className="num text-2xs text-fg-3">cycle {cycle.cycle.toLocaleString()}</span>}>
@@ -45,13 +47,13 @@ export function PipelineView({ cycle, history, singleCycle, proc, regions, radix
   const diagram = (
     <Section title="Timing diagram" className="h-full" bodyClassName="overflow-hidden"
              actions={<span className="num text-2xs text-fg-3">{history.length.toLocaleString()} cycles recorded · scroll for earlier ones</span>}>
-      <Diagram history={history} />
+      <Diagram history={history} labelWidth={compact ? 140 : undefined} />
     </Section>
   )
   return (
     <Split id="pipeline" initial={0.76} minFirst={360} minSecond={230}>
       {singleCycle ? stages : (
-        <Split id="pipeline-stages" orientation="vertical" initial={0.36} minFirst={110} minSecond={120}>
+        <Split id="pipeline-stages" orientation="vertical" initial={0.36} minFirst={110} minSecond={120} stacked={['auto', '60vh']}>
           {stages}
           {diagram}
         </Split>
@@ -77,9 +79,10 @@ function SingleCycle({ cycle }: { cycle: Cycle }) {
   )
 }
 
-function Stages({ cycle }: { cycle: Cycle }) {
+export function Stages({ cycle }: { cycle: Cycle }) {
   return (
-    <div className="grid grid-cols-5 gap-2">
+    <div className="-mx-1 overflow-x-auto px-1 scroll-thin">
+    <div className="grid min-w-[520px] grid-cols-5 gap-2">
       {STAGES.map((st) => {
         const s = cycle.stages[st]
         const tone = TONE[STAGE_TONE[st]]
@@ -111,6 +114,7 @@ function Stages({ cycle }: { cycle: Cycle }) {
         )
       })}
     </div>
+    </div>
   )
 }
 
@@ -123,7 +127,7 @@ function StageLabel({ st, tone, muted }: { st: StageName; tone: string; muted?: 
   )
 }
 
-function Activity({ cycle }: { cycle: Cycle }) {
+export function Activity({ cycle }: { cycle: Cycle }) {
   const rows: { tone: Tone; label: string; text: string }[] = []
   for (const f of cycle.forwards)
     rows.push({ tone: 'purple', label: 'Forward', text: `x${f.reg} (${ABI[f.reg]}) = ${f.value | 0}   ${f.from === 'MEM' ? 'EX/MEM' : 'MEM/WB'} → ${f.to}` })
@@ -156,7 +160,7 @@ const HEADER_H = 24
 
 interface Row { seq: number; text: string; cells: { col: number; st: StageName; squashed: boolean; held: boolean }[] }
 
-function Diagram({ history }: { history: Cycle[] }) {
+export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; labelWidth?: number }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
   const rows = useMemo(() => {
@@ -211,19 +215,19 @@ function Diagram({ history }: { history: Cycle[] }) {
   if (history.length < 1)
     return <p className="p-3 text-xs text-fg-3">Step or run the program to record cycles. Scroll left to see earlier ones.</p>
 
-  const width = LABEL_W + history.length * COL_W
+  const width = labelWidth + history.length * COL_W
   return (
     <div className="relative h-full">
       <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto scroll-thin">
         <div className="relative" style={{ width, height: HEADER_H + rowsV.getTotalSize() }}>
           {/* cycle numbers */}
           <div className="sticky top-0 z-20 bg-surface" style={{ width, height: HEADER_H }}>
-            <div className="sticky left-0 z-30 flex h-full items-center border-r border-line-subtle bg-surface px-3 text-2xs font-medium text-fg-2" style={{ width: LABEL_W }}>
+            <div className="sticky left-0 z-30 flex h-full items-center border-r border-line-subtle bg-surface px-3 text-2xs font-medium text-fg-2" style={{ width: labelWidth }}>
               Instruction
             </div>
             {colsV.getVirtualItems().map((v) => (
               <div key={v.index} className="num absolute top-0 flex h-full items-center justify-center text-2xs text-fg-3"
-                   style={{ left: LABEL_W + v.start, width: COL_W }}>
+                   style={{ left: labelWidth + v.start, width: COL_W }}>
                 {history[v.index].cycle}
               </div>
             ))}
@@ -233,7 +237,7 @@ function Diagram({ history }: { history: Cycle[] }) {
             const r = rows[v.index]
             return (
               <div key={r.seq} className="absolute left-0" style={{ top: HEADER_H + v.start, height: ROW_H, width }}>
-                <div className="sticky left-0 z-10 flex h-full items-center border-r border-line-subtle bg-surface px-3" style={{ width: LABEL_W }}>
+                <div className="sticky left-0 z-10 flex h-full items-center border-r border-line-subtle bg-surface px-3" style={{ width: labelWidth }}>
                   <code className="truncate text-2xs text-fg-2" title={r.text}>{r.text}</code>
                 </div>
                 {r.cells.map((c) => {
@@ -241,7 +245,7 @@ function Diagram({ history }: { history: Cycle[] }) {
                   return (
                     <div key={c.col} title={c.held ? 'stalled in ID' : c.squashed ? 'squashed' : `cycle ${history[c.col].cycle}: ${STAGE_TITLE[c.st]}`}
                          className={cn('num absolute top-px flex items-center justify-center text-2xs font-semibold', tone.soft, tone.text, c.squashed && 'line-through')}
-                         style={{ left: LABEL_W + c.col * COL_W + 1, width: COL_W - 2, height: ROW_H - 2 }}>
+                         style={{ left: labelWidth + c.col * COL_W + 1, width: COL_W - 2, height: ROW_H - 2 }}>
                       {c.st}
                     </div>
                   )

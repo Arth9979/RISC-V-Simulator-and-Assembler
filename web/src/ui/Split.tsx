@@ -1,7 +1,9 @@
 // Two panes with a draggable divider. The first pane's share is remembered per `id` in localStorage.
 // Drag the divider, use the arrow keys while it has focus, or double-click it to restore the default.
+// On phone-sized screens the panes stack vertically instead, with the heights given by `stacked`.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { cn } from './primitives'
+import { COMPACT, useMedia } from './useMedia'
 
 const HANDLE = 8 // px
 
@@ -29,9 +31,11 @@ interface Props {
   minSecond?: number                        // px
   children: [ReactNode, ReactNode]
   className?: string
+  stacked?: [string, string]                // CSS heights of the panes when stacked (default: their content)
 }
 
-export function Split({ id, orientation = 'horizontal', initial, minFirst = 120, minSecond = 120, children, className }: Props) {
+export function Split({ id, orientation = 'horizontal', initial, minFirst = 120, minSecond = 120, children, className, stacked }: Props) {
+  const compact = useMedia(COMPACT)
   const box = useRef<HTMLDivElement>(null)
   const [share, setShare] = useState(() => load(id, initial))
   const [total, setTotal] = useState(0)
@@ -46,7 +50,7 @@ export function Split({ id, orientation = 'horizontal', initial, minFirst = 120,
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [horizontal])
+  }, [horizontal, compact])
   useEffect(() => save(id, share), [id, share])
 
   const avail = Math.max(0, total - HANDLE)
@@ -85,6 +89,14 @@ export function Split({ id, orientation = 'horizontal', initial, minFirst = 120,
       setPx(e.key === 'Home' ? 0 : avail)
     }
   }
+
+  if (compact)
+    return (
+      <div className={cn('flex w-full flex-col gap-2', className)}>
+        <div className="min-w-0 shrink-0" style={{ height: stacked?.[0] ?? 'auto' }}>{children[0]}</div>
+        <div className="min-w-0 shrink-0" style={{ height: stacked?.[1] ?? 'auto' }}>{children[1]}</div>
+      </div>
+    )
 
   return (
     <div ref={box} className={cn('flex h-full w-full min-h-0 min-w-0', horizontal ? 'flex-row' : 'flex-col', dragging && 'select-none', className)}>

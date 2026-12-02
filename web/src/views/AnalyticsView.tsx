@@ -21,7 +21,7 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
   const s = state.stats
   const stalls = s.dataStallCycles + s.controlStallCycles
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
+    <div className="flex min-h-0 flex-col gap-2 md:h-full">
       <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         <Kpi label="Cycles" value={fmt(s.cycles)} />
         <Kpi label="Instructions retired" value={fmt(s.instructions)} />
@@ -29,7 +29,7 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
         <Kpi label="IPC" value={s.cycles && s.instructions ? (s.instructions / s.cycles).toFixed(3) : '–'} sub="instructions / cycle" />
         <Kpi label="Stall cycles" value={fmt(stalls)} sub={`${pct(stalls, s.cycles)} of all cycles`} tone={stalls ? 'amber' : undefined} />
       </div>
-      <div className="min-h-0 flex-1">
+      <div className="md:min-h-0 md:flex-1">
         <Split id="analytics" initial={0.5} minFirst={320} minSecond={320}>
           <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto scroll-thin">
             <Mix state={state} />
