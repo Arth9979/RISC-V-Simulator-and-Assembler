@@ -12,6 +12,7 @@ import {
   type Cycle, type Diagnostic, type Listing, type Options, type SimEvent, type Snapshot, type StageName, type Status,
 } from './sim/types'
 import { PipelineView } from './views/PipelineView'
+import { DatapathView } from './views/DatapathView'
 import { MemoryView } from './views/MemoryView'
 import { VmView } from './views/VmView'
 import { AnalyticsView } from './views/AnalyticsView'
@@ -53,9 +54,9 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 // ---------------------------------------------------------------- pages (hash routes)
-const PAGES = ['pipeline', 'memory', 'vm', 'analytics', 'events'] as const
+const PAGES = ['pipeline', 'datapath', 'memory', 'vm', 'analytics', 'events'] as const
 type Page = (typeof PAGES)[number]
-const PAGE_TITLE: Record<Page, string> = { pipeline: 'Pipeline', memory: 'Memory', vm: 'Virtual memory', analytics: 'Analytics', events: 'Events' }
+const PAGE_TITLE: Record<Page, string> = { pipeline: 'Pipeline', datapath: 'Datapath', memory: 'Memory', vm: 'Virtual memory', analytics: 'Analytics', events: 'Events' }
 
 function pageFromHash(): Page {
   const p = window.location.hash.replace(/^#\/?/, '') as Page
@@ -79,7 +80,7 @@ const SHORTCUTS: [string[], string][] = [
   [['Esc'], 'Pause'],
   [['Shift', 'F5'], 'Reset (assemble and restart)'],
   [['F9'], 'Toggle a breakpoint on the current editor line'],
-  [['Alt', '1 – 5'], 'Pipeline, Memory, Virtual memory, Analytics, Events'],
+  [['Alt', '1 – 6'], 'Pipeline, Datapath, Memory, Virtual memory, Analytics, Events'],
   [['Ctrl', 'B'], 'Show or hide the program sidebar'],
   [['Ctrl', 'S'], 'Save the program as a .asm file'],
   [['Ctrl', 'O'], 'Open a .asm file'],
@@ -313,7 +314,7 @@ export default function App() {
       else if (e.key === 'F6') { e.preventDefault(); if (busy === 'animating') a.pause(); else if (busy === 'idle') a.animate() }
       else if (e.key === 'F9') { e.preventDefault(); editorApi.current?.toggleBreakpointAtCursor() }
       else if (e.key === 'Escape' && busy !== 'idle') a.pause()
-      else if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
+      else if (e.altKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); setSidebar((s) => (s === 'closed' ? 'code' : 'closed')) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); a.saveFile() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.current?.click() }
@@ -352,6 +353,7 @@ export default function App() {
 
   const badges: Record<Page, ReactNode> = {
     pipeline: null,
+    datapath: null,
     memory: null,
     vm: !options.virtualMemory ? <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
       : loaded && snapshot?.state.vm?.pageFaults ? <CountBadge>{snapshot.state.vm.pageFaults.toLocaleString()}</CountBadge> : null,
@@ -406,6 +408,7 @@ export default function App() {
           <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} proc={proc}
                         regions={vmProc?.regions ?? []} radix={radix} onRadix={setRadix} onShowAddress={showAddress} />
         )}
+        {page === 'datapath' && <DatapathView history={loaded ? history : []} pipelined={pipelined} />}
         {page === 'memory' && (
           <div className="h-full overflow-hidden rounded-md border border-line bg-surface">
             {proc && vmProc ? (

@@ -39,6 +39,7 @@ The simulator itself is a dark, high-density workbench, with a light theme avail
 - **Program sidebar** (collapsible): the editor, with live error checking and markers showing which pipeline stage each line's instruction is in, or the program's output.
 - **Pages** (with their own URLs, so the back button works):
   - *Pipeline:* stage cards, this cycle's forwarding, memory access, stalls and flushes, a timing diagram, and all 32 registers.
+  - *Datapath:* the 5-stage pipelined datapath, live. Every wire carries this cycle's value, active paths take their stage's colour, and forwarding, stalls and flushes are highlighted. Hover a wire or block for its value; click it to pin an inspector and dim everything unconnected. It can show values on every wire, hide control lines, zoom and pan, and step back through recorded cycles.
   - *Memory:* code, data, heap and stack views; word or byte cells; hex, dec or ASCII; the word read or written this cycle highlighted; PC, SP and heap-break markers.
   - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
   - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
@@ -55,7 +56,7 @@ More features:
   - F5 to run or pause;
   - F6 to animate;
   - Shift+F5 to reset;
-  - Alt+1–5 to switch pages;
+  - Alt+1–6 to switch pages;
   - Ctrl+B to toggle the sidebar.
 
 Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory and forwarding, teal write-back, red flushes, faults and kills.
