@@ -196,6 +196,7 @@ Status Machine::step() {
     if (stats_.cycles >= cfg_.maxCycles) return status_ = Status::CycleLimit;
     last_ = CycleInfo();
     last_.pid = pid_;
+    last_.pipelined = cfg_.model == CpuModel::Pipelined;
     vm_->setTime(stats_.cycles);
     pendingStall_ = 0;
     if (cfg_.model == CpuModel::Pipelined) cyclePipelined();
@@ -527,6 +528,7 @@ void Machine::cyclePipelined() {
     if (mem.valid) {
         Slot m = mem;
         Trap t = m.trap;
+        ci.memReadB = m.b;
         if (t == Trap::None) {
             uint32_t data = m.b;
             // MEM/WB -> MEM forwarding of store data (e.g. a store right after the load that produced it)
@@ -542,6 +544,7 @@ void Machine::cyclePipelined() {
         ci.stage[static_cast<int>(Stage::MEM)] = m;
         if (t != Trap::None) {
             ci.stage[static_cast<int>(Stage::EX)] = ex;
+            ci.trapTaken = true;
             squashPipeline();
             takeTrap(m, t, 0);
             return;
@@ -552,6 +555,8 @@ void Machine::cyclePipelined() {
     // ---- EX
     bool redirect = false;
     if (ex.valid) {
+        ci.exReadA = ex.a;
+        ci.exReadB = ex.b;
         if (ex.trap == Trap::None) {
             if (cfg_.forwarding) {
                 auto forward = [&](uint8_t r, uint32_t &v) {

@@ -100,7 +100,10 @@ Without options, `rvsim` prints a summary: how each process ended, its non-zero 
   - the instruction in each stage (IF, ID, EX, MEM, WB);
   - whether ID stalled or a misprediction flushed IF/ID;
   - every forwarding path used;
-  - kernel events.
+  - kernel events;
+  - in the pipeline, every datapath signal: the pipeline registers' contents, control signals, multiplexer selects
+    (next PC, forwarding, ALU sources, store-data forwarding, write-back source), the ALU's operation, inputs and result,
+    and the hazard unit's stall and flush.
 
 ## The machine
 

@@ -117,6 +117,31 @@ try {
     sim.setBreakpoints(none);
     none.delete();
   }
+  // Every cycle, including the datapath signals, matches the native --trace output.
+  for (const [name, [options, flags]] of Object.entries({ fwd: configs.fwd, nofwd: configs.nofwd, "vm-lru": configs["vm-lru"] })) {
+    for (const prog of ["hazards", "bubblesort", "syscalls"]) {
+      const path = join(root, "examples", prog + ".asm");
+      const scratch = mkdtempSync(join(tmpdir(), "rvtrace-"));
+      try {
+        const trace = join(scratch, "trace.jsonl");
+        execFileSync(rvsim, ["-q", "--trace", trace, ...flags, path]);
+        const want = readFileSync(trace, "utf8").trim().split("\n");
+        JSON.parse(sim.load(list([readFileSync(path, "utf8")]), list([prog + ".asm"]), { ...defaults, ...options }));
+        const got = [];
+        for (let status = "running"; status === "running";) {
+          const r = JSON.parse(sim.step(1));
+          got.push(...r.cycles.map((c) => JSON.stringify(c)));
+          status = r.status;
+        }
+        const diff = want.findIndex((l, i) => JSON.stringify(JSON.parse(l)) !== got[i]);
+        report(`per-cycle trace and datapath match native: ${prog} ${name}`,
+          diff < 0 && got.length === want.length ? [] : [`first difference at cycle line ${diff} (${got.length} vs ${want.length} lines)`]);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    }
+  }
+
   const asm = JSON.parse(sim.assemble(".text\naddi x1, x0, 1\nfoo x2\n"));
   report("assemble reports errors with line numbers",
     !asm.ok && asm.errors.length === 1 && asm.errors[0].line === 3 ? [] : [JSON.stringify(asm)]);

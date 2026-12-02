@@ -139,6 +139,11 @@ struct CycleInfo {
     uint64_t cycle = 0;                // cycle count after this step
     uint32_t pc = 0;                   // next fetch address after this step
     bool breakpoint = false;           // this step stopped at a breakpoint
+    // For the datapath view (pipeline only):
+    bool pipelined = false;
+    bool trapTaken = false;            // the instruction in MEM trapped: the pipeline was squashed
+    uint32_t exReadA = 0, exReadB = 0; // rs1 / rs2 values held in ID/EX, before forwarding
+    uint32_t memReadB = 0;             // store data held in EX/MEM, before MEM/WB -> MEM forwarding
 };
 
 class BranchPredictor {
