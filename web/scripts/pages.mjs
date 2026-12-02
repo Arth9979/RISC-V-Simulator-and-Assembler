@@ -10,6 +10,7 @@ export const PAGES = [
   ['docs/', 'Overview · Docs', 'How the RISC-V assembler and simulator fit together, and where to start.'],
   ['docs/assembly/', 'Assembly language · Docs', 'Instructions, pseudo-instructions, operands and directives accepted by rvasm.'],
   ['docs/pipeline/', 'CPU and pipeline · Docs', 'The 5-stage pipeline: forwarding, stalls, branch prediction, precise traps and the single-cycle model.'],
+  ['docs/caches/', 'Caches · Docs', 'Instruction and data caches: sets, ways, replacement, write policies and what a miss costs.'],
   ['docs/virtual-memory/', 'Virtual memory · Docs', 'Demand paging, the TLB, replacement policies, system calls and processes.'],
   ['docs/mc-format/', '.mc machine format · Docs', 'The .mc machine-code listing written by rvasm and read by rvsim.'],
   ['docs/cli/', 'CLI reference · Docs', 'Every option of rvasm, rvsim and vmsim, with exit codes and JSON output.'],

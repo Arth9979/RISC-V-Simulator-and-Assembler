@@ -24,6 +24,17 @@ export interface Options {
   stackBytes: number
   heapMaxBytes: number
   maxCycles: number
+  icache: boolean
+  dcache: boolean
+  icacheSize: number
+  icacheBlock: number
+  icacheWays: number
+  dcacheSize: number
+  dcacheBlock: number
+  dcacheWays: number
+  cachePolicy: 'lru' | 'fifo'
+  writePolicy: 'write-back' | 'write-through'
+  memoryCycles: number
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -46,6 +57,17 @@ export const DEFAULT_OPTIONS: Options = {
   stackBytes: 8192,
   heapMaxBytes: 262144,
   maxCycles: 10000000,
+  icache: false,
+  dcache: false,
+  icacheSize: 1024,
+  icacheBlock: 16,
+  icacheWays: 2,
+  dcacheSize: 1024,
+  dcacheBlock: 16,
+  dcacheWays: 2,
+  cachePolicy: 'lru',
+  writePolicy: 'write-back',
+  memoryCycles: 20,
 }
 
 export interface Diagnostic {
@@ -145,6 +167,42 @@ export interface Datapath {
   wb?: { pc: number; rd: number; result: number; regWrite: boolean; resultSrc: 'alu' | 'mem' | 'pc+4' }
 }
 
+// ---- caches (src/cache.hpp)
+export interface CacheAccess {
+  addr: number             // physical
+  vaddr: number            // the program's address
+  write: boolean
+  hit: boolean
+  set: number
+  way: number
+  tag: number
+  offset: number
+  cycles: number
+  allocated?: boolean
+  evicted?: boolean
+  evictedAddr?: number
+  writeback?: boolean
+}
+
+export interface CacheStats {
+  accesses: number; reads: number; writes: number; hits: number; misses: number
+  evictions: number; writebacks: number; memoryWrites: number; stallCycles: number
+}
+
+export interface CacheView {
+  size: number; block: number; ways: number; sets: number
+  replacement: 'lru' | 'fifo'; write: 'write-back' | 'write-through'
+  offsetBits: number; indexBits: number
+  stats: CacheStats
+  lines: [valid: boolean, dirty: boolean, tag: number, lastUse: number, loaded: number][]   // set-major
+}
+
+export interface CacheDetail {
+  memoryCycles: number
+  icache: CacheView | null
+  dcache: CacheView | null
+}
+
 export interface Cycle {
   cycle: number
   pid: number
@@ -158,6 +216,7 @@ export interface Cycle {
   bp?: PredictorUpdate
   events: SimEvent[]
   datapath?: Datapath        // pipelined CPU only
+  cache?: { i?: CacheAccess; d?: CacheAccess }
 }
 
 export interface StepResult {
@@ -188,6 +247,7 @@ export interface Stats {
   mispredictions: number
   controlStallCycles: number
   vmStallCycles: number
+  cacheStallCycles: number
   traps: number
   contextSwitches: number
 }
@@ -228,6 +288,7 @@ export interface MachineState {
   stats: Stats
   processes: ProcessState[]
   vm?: VmStats
+  caches?: { icache?: { stats: CacheStats }; dcache?: { stats: CacheStats } }
 }
 
 export interface PredictorState {
@@ -297,5 +358,6 @@ export interface Snapshot {
   state: MachineState
   predictor: PredictorState
   vm: VmDetail | null
+  cache: CacheDetail | null
   events: { total: number; events: SimEvent[] }
 }

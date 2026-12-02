@@ -57,6 +57,7 @@ $ rvsim sum.asm --vm --frames 4 --policy clock`} />
       <ul>
         <li><a href={href('docs/assembly/')}>Assembly language</a>: instructions, pseudo-instructions, directives and system calls.</li>
         <li><a href={href('docs/pipeline/')}>CPU and pipeline</a>: forwarding, stalls, branch prediction and traps.</li>
+        <li><a href={href('docs/caches/')}>Caches</a>: sets, ways, replacement and write policies, and miss costs.</li>
         <li><a href={href('docs/virtual-memory/')}>Virtual memory</a>: paging, the TLB, replacement policies and processes.</li>
         <li><a href={href('docs/mc-format/')}>.mc machine format</a> and the <a href={href('docs/cli/')}>CLI reference</a>.</li>
       </ul>
@@ -252,6 +253,80 @@ sw   t5, 0(s0)      # no stall: MEM/WB -> MEM`} />
   )
 }
 
+// ---------------------------------------------------------------- caches
+function Caches() {
+  return (
+    <>
+      <p>
+        An instruction cache and a data cache can sit between the CPU and memory. Both are off by default: then every
+        memory access takes one cycle. Turned on, a hit still takes one cycle, and a miss freezes the pipeline while the
+        block comes from memory.
+      </p>
+      <Try example="cache">Try the locality example</Try>
+
+      <H2 id="organisation">Organisation</H2>
+      <p>
+        A cache of <em>size</em> bytes holds blocks of <em>block</em> bytes in <em>sets</em> of <em>ways</em> lines each,
+        so sets = size / (block × ways). An address splits into three fields:
+      </p>
+      <Table head={['Field', 'Bits', 'Use']} rows={[
+        ['offset', <>log₂(block)</>, 'Byte within the block.'],
+        ['set index', <>log₂(sets)</>, 'Which set the block must go in.'],
+        ['tag', 'the rest', 'Identifies the block among those that share the set.'],
+      ]} />
+      <p>
+        One way is a <strong>direct-mapped</strong> cache; one set holding every line is <strong>fully associative</strong>.
+        The Cache page shows each access split into these fields, which set and way it used, and every line's tag,
+        valid and dirty bits.
+      </p>
+
+      <H2 id="replacement">Replacement</H2>
+      <p>
+        When a set is full, <C>lru</C> (default) evicts the line used longest ago and <C>fifo</C> the line loaded
+        longest ago. The Cache page numbers the lines of each set in that order and marks the next victim.
+      </p>
+
+      <H2 id="write-policies">Write policies</H2>
+      <Table head={['Policy', 'Store hit', 'Store miss', 'Memory traffic']} rows={[
+        ['Write-back (default)', 'Marks the line dirty.', 'Loads the block (write-allocate), then marks it dirty.', 'A dirty block is written when evicted.'],
+        [<C>--write-through</C>, 'Updates the line.', 'Does not load the block (no-write-allocate).', 'Every store goes to memory; there is no write buffer.'],
+      ]} />
+
+      <H2 id="timing">Timing</H2>
+      <p>
+        <C>--mem-cycles</C> (20 by default) is the memory latency. A miss costs one memory access, a dirty eviction one more,
+        and a write-through store one. These cycles freeze the whole pipeline, like page-fault service, and are counted as
+        cache stall cycles, so they show up in the CPI. An instruction-cache miss and a data-cache miss in the same cycle are
+        serviced one after the other.
+      </p>
+      <Callout title="Timing only">
+        The caches track which blocks are present but the data always comes from memory. A cache can change how many
+        cycles a program takes, never what it computes; the tests check that every program gives identical results with
+        and without caches.
+      </Callout>
+
+      <H2 id="physical-addresses">Physical addresses</H2>
+      <p>
+        Both caches are indexed and tagged with physical addresses: frame × page size + offset. That works with virtual
+        memory and with several processes sharing the cache. When a frame receives a different page, its blocks are
+        invalidated (dirty ones written back first). Without <C>--vm</C>, pages are given frames in the order they are first
+        touched, so the code page is usually frame 0 and the data page frame 1.
+      </p>
+
+      <H2 id="command-line">On the command line</H2>
+      <CodeBlock lang="shell" code={`$ rvsim examples/cache.asm --dcache 256:16:1 --icache 256:16:2
+I-cache: 6355 accesses, 6344 hits (99.8%), 11 misses, 0 write-backs, 220 stall cycles
+D-cache: 768 accesses, 384 hits (50.0%), 384 misses, 64 write-backs, 8960 stall cycles
+$ rvsim examples/cache.asm --dcache 1024:16:1
+D-cache: 768 accesses, 704 hits (91.7%), 64 misses, 0 write-backs, 1280 stall cycles`} />
+      <p>
+        <C>--trace</C> records each cycle's accesses (address, hit, set, way, tag, eviction, write-back, cycles); the
+        final JSON state has each cache's statistics.
+      </p>
+    </>
+  )
+}
+
 // ---------------------------------------------------------------- virtual memory
 function VirtualMemory() {
   return (
@@ -421,6 +496,15 @@ function Cli() {
         [<C>--heap-max N</C>, '262144', 'Largest heap sbrk may grow.'],
       ]} />
       <p>The older <C>--vm-&lt;name&gt;</C> spellings (<C>--vm-frames</C>, ...) are accepted too.</p>
+      <H3 id="rvsim-caches">Caches</H3>
+      <Table head={['Option', 'Default', 'Meaning']} rows={[
+        [<C>--icache SIZE[:BLOCK[:WAYS]]</C>, 'off', 'Instruction cache, e.g. 1024:16:2. Block 16 bytes and 2 ways unless given.'],
+        [<C>--dcache SIZE[:BLOCK[:WAYS]]</C>, 'off', 'Data cache.'],
+        [<C>--cache SIZE[:BLOCK[:WAYS]]</C>, 'off', 'Both caches.'],
+        [<C>--cache-policy P</C>, <C>lru</C>, <><C>lru</C> or <C>fifo</C>.</>],
+        [<C>--write-through</C>, 'off', 'Write-through, no-write-allocate instead of write-back, write-allocate.'],
+        [<C>--mem-cycles N</C>, '20', 'Memory latency of a miss, a dirty write-back or a write-through store.'],
+      ]} />
       <H3 id="rvsim-output">Output</H3>
       <Table head={['Option', 'Meaning']} rows={[
         [<C>--json FILE</C>, <>The final state as JSON (<C>-</C> for stdout): status, configuration, statistics, every process's registers, exit code, console output and memory, virtual-memory statistics and the kernel event log.</>],
@@ -472,6 +556,7 @@ export const DOCS: DocPage[] = [
   { slug: '', title: 'Overview', summary: 'What the tools are and how to start.', Body: Overview },
   { slug: 'assembly/', title: 'Assembly language', summary: 'Instructions, pseudo-instructions, directives and system calls.', Body: Assembly },
   { slug: 'pipeline/', title: 'CPU and pipeline', summary: 'Forwarding, stalls, branch prediction and precise traps.', Body: Pipeline },
+  { slug: 'caches/', title: 'Caches', summary: 'Sets, ways, replacement, write policies and what a miss costs.', Body: Caches },
   { slug: 'virtual-memory/', title: 'Virtual memory', summary: 'Demand paging, the TLB, replacement policies and processes.', Body: VirtualMemory },
   { slug: 'mc-format/', title: '.mc machine format', summary: 'The listing rvasm writes and rvsim reads.', Body: McFormat },
   { slug: 'cli/', title: 'CLI reference', summary: 'Every option of rvasm, rvsim and vmsim.', Body: Cli },

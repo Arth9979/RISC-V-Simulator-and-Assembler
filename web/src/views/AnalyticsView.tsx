@@ -35,6 +35,7 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
             <Mix state={state} />
             <Hazards state={state} pipelined={pipelined} forwarding={forwarding} />
             {state.vm && <VmSummary state={state} />}
+            {state.caches && <CacheSummary state={state} />}
           </div>
           <Predictor predictor={predictor} state={state} cycle={cycle} pipelined={pipelined} />
         </Split>
@@ -133,6 +134,24 @@ function VmSummary({ state }: { state: MachineState }) {
         <Kpi label="Evictions" value={fmt(v.evictions)} />
         <Kpi label="Dirty write-backs" value={fmt(v.writebacks)} tone={v.writebacks ? 'amber' : undefined} />
         <Kpi label="VM stall cycles" value={fmt(state.stats.vmStallCycles)} sub={`${pct(state.stats.vmStallCycles, state.stats.cycles)} of cycles`} />
+      </div>
+    </Section>
+  )
+}
+
+function CacheSummary({ state }: { state: MachineState }) {
+  const c = state.caches!
+  const rows = ([['I-cache', c.icache], ['D-cache', c.dcache]] as const).filter(([, v]) => !!v)
+  return (
+    <Section title="Caches" className="shrink-0" bodyClassName="overflow-visible">
+      <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
+        {rows.map(([name, v]) => (
+          <Kpi key={name} label={`${name} hit rate`} value={pct(v!.stats.hits, v!.stats.accesses)}
+               sub={`${fmt(v!.stats.hits)} hits · ${fmt(v!.stats.misses)} misses`} tone="green" />
+        ))}
+        {c.dcache && <Kpi label="D-cache write-backs" value={fmt(c.dcache.stats.writebacks + c.dcache.stats.memoryWrites)}
+                          sub={c.dcache.stats.memoryWrites ? 'write-through stores' : 'dirty blocks evicted'} tone={c.dcache.stats.writebacks ? 'amber' : undefined} />}
+        <Kpi label="Cache stall cycles" value={fmt(state.stats.cacheStallCycles)} sub={`${pct(state.stats.cacheStallCycles, state.stats.cycles)} of cycles`} />
       </div>
     </Section>
   )

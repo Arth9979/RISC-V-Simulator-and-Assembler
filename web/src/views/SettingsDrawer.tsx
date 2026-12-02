@@ -93,6 +93,27 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
         </div>
       </Group>
 
+      <Group title="Caches">
+        <p className="pb-1 text-2xs leading-4 text-fg-3">Timing only: a cache changes how long a program takes, never what it computes.</p>
+        <CacheRows name="Instruction cache" on={draft.icache} size={draft.icacheSize} block={draft.icacheBlock} ways={draft.icacheWays}
+                   onChange={(on, size, block, ways) => setDraft((d) => ({ ...d, icache: on, icacheSize: size, icacheBlock: block, icacheWays: ways }))} />
+        <CacheRows name="Data cache" on={draft.dcache} size={draft.dcacheSize} block={draft.dcacheBlock} ways={draft.dcacheWays}
+                   onChange={(on, size, block, ways) => setDraft((d) => ({ ...d, dcache: on, dcacheSize: size, dcacheBlock: block, dcacheWays: ways }))} />
+        <div className={cn(!draft.icache && !draft.dcache && 'pointer-events-none opacity-40')}>
+          <Row label="Replacement">
+            <Segmented size="md" label="Cache replacement" value={draft.cachePolicy} onChange={(v) => set('cachePolicy', v)}
+                       options={[{ value: 'lru', label: 'LRU' }, { value: 'fifo', label: 'FIFO' }]} />
+          </Row>
+          <Row label="Write policy" hint={draft.writePolicy === 'write-back' ? 'write-allocate; dirty blocks written on eviction' : 'no-write-allocate; every store goes to memory'}>
+            <Segmented size="md" label="Write policy" value={draft.writePolicy} onChange={(v) => set('writePolicy', v)}
+                       options={[{ value: 'write-back', label: 'Write-back' }, { value: 'write-through', label: 'Write-through' }]} />
+          </Row>
+          <Row label="Memory latency" hint="cycles per miss or memory write">
+            <NumberInput value={draft.memoryCycles} min={0} max={10000} onChange={(v) => set('memoryCycles', v)} />
+          </Row>
+        </div>
+      </Group>
+
       <Collapsible.Root className="group border-b border-line">
         <Collapsible.Trigger className="flex h-10 w-full items-center gap-1.5 px-4 text-xs font-medium text-fg-2 hover:text-fg">
           <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
@@ -109,6 +130,43 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
         </Collapsible.Content>
       </Collapsible.Root>
     </Drawer>
+  )
+}
+
+const kib = (v: number) => (v >= 1024 ? `${v / 1024} KiB` : `${v} B`)
+
+/** One cache: on/off, size, block size and associativity (only combinations that make sense). */
+function CacheRows({ name, on, size, block, ways, onChange }:
+  { name: string; on: boolean; size: number; block: number; ways: number; onChange: (on: boolean, size: number, block: number, ways: number) => void }) {
+  const fit = (s: number, b: number, w: number): [number, number, number] => {
+    const bb = Math.min(b, s)
+    return [s, bb, Math.max(1, Math.min(w, s / bb))]
+  }
+  const change = (s: number, b: number, w: number) => onChange(on, ...fit(s, b, w))
+  const sets = size / (block * ways)
+  return (
+    <div className="border-t border-line-subtle py-1 first-of-type:border-0">
+      <Row label={name} hint={on ? `${sets} set${sets === 1 ? '' : 's'} × ${ways} way${ways === 1 ? '' : 's'}${ways === size / block ? ' (fully associative)' : ways === 1 ? ' (direct-mapped)' : ''}` : 'off: every access takes one cycle'}>
+        <Switch label={name} checked={on} onChange={(v) => onChange(v, size, block, ways)} />
+      </Row>
+      <div className={cn('grid grid-cols-3 gap-2 pb-1', !on && 'pointer-events-none opacity-40')}>
+        <label className="text-2xs text-fg-3">Size
+          <select className="control num mt-1 w-full" value={size} onChange={(e) => change(Number(e.target.value), block, ways)}>
+            {powersOfTwo(32, 65536).map((v) => <option key={v} value={v}>{kib(v)}</option>)}
+          </select>
+        </label>
+        <label className="text-2xs text-fg-3">Block
+          <select className="control num mt-1 w-full" value={block} onChange={(e) => change(size, Number(e.target.value), ways)}>
+            {powersOfTwo(4, Math.min(256, size)).map((v) => <option key={v} value={v}>{v} B</option>)}
+          </select>
+        </label>
+        <label className="text-2xs text-fg-3">Ways
+          <select className="control num mt-1 w-full" value={ways} onChange={(e) => change(size, block, Number(e.target.value))}>
+            {powersOfTwo(1, Math.min(64, size / block)).map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </label>
+      </div>
+    </div>
   )
 }
 

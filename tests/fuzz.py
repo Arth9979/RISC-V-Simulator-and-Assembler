@@ -268,6 +268,8 @@ MODES = {
     "nofwd": ["--no-forwarding"],
     "static-bp": ["--predictor", "static"],
     "single": ["--single-cycle"],
+    "cache-wb": ["--cache", "64:8:2"],                                         # tiny caches: results must not change
+    "cache-wt-fifo-1way": ["--cache", "32:4:1", "--write-through", "--cache-policy", "fifo", "--single-cycle"],
 }
 VM_MODES = {
     "vm-lru-2": ["--vm", "--frames", "2", "--page-size", "64", "--policy", "lru", "--tlb", "2"],
@@ -278,6 +280,7 @@ VM_MODES = {
     "vm-lru-4-nofwd": ["--vm", "--frames", "4", "--page-size", "256", "--policy", "lru", "--no-forwarding"],
     "vm-single-lru-2": ["--vm", "--single-cycle", "--frames", "2", "--page-size", "64", "--policy", "lru", "--tlb", "2"],
     "vm-single-opt-2": ["--vm", "--single-cycle", "--frames", "2", "--page-size", "64", "--policy", "opt"],
+    "vm-cache-2": ["--vm", "--frames", "2", "--page-size", "64", "--policy", "lru", "--cache", "128:16:2"],
 }
 MULTI_MODES = {
     "mp-lru-q3": ["--vm", "--frames", "4", "--page-size", "64", "--policy", "lru", "--quantum", "3", "--tlb", "2"],
@@ -286,6 +289,7 @@ MULTI_MODES = {
     "mp-fifo-q50-nofwd": ["--vm", "--frames", "3", "--page-size", "64", "--policy", "fifo", "--quantum", "50", "--no-forwarding"],
     "mp-single-lru-q4": ["--vm", "--single-cycle", "--frames", "4", "--page-size", "64", "--policy", "lru", "--quantum", "4"],
     "mp-ideal-q7": ["--quantum", "7"],
+    "mp-cache-q9": ["--vm", "--frames", "4", "--page-size", "64", "--quantum", "9", "--cache", "64:8:2"],
 }
 
 

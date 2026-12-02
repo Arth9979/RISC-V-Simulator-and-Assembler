@@ -39,5 +39,7 @@ std::string predictorJson(const Machine &m);
 // Virtual memory internals: frames (owner, page, dirty/referenced), TLB entries, and per process the
 // regions and every mapped page (present, frame, permissions, dirty, referenced).
 std::string vmDetailJson(const Machine &m);
+// Both caches: configuration, statistics and every line (null fields for a cache that is off).
+std::string cacheDetailJson(const Machine &m);
 
 }  // namespace rv

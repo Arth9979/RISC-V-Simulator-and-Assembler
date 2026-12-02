@@ -29,6 +29,7 @@ export default function About() {
           ['Program', 'src/program.*', 'The program image; .mc reader and writer.'],
           ['Machine', 'src/machine.*', 'The 5-stage pipeline and single-cycle CPU, kernel, branch target buffer, breakpoints.'],
           ['Memory manager', 'src/vmm.*', 'Page tables, frames, TLB, replacement policies, system calls, processes.'],
+          ['Caches', 'src/cache.*', 'Set-associative instruction and data caches on physical addresses (timing only).'],
           ['Report', 'src/report.*', 'Final state and per-cycle trace as JSON.'],
           ['Command line', 'src/cli, src/tools', 'rvasm, rvsim and vmsim.'],
           ['Bindings', 'src/wasm/bindings.cpp', 'An embind Simulator class; keeps the last 256 cycles of a run for the timing diagram.'],
@@ -63,12 +64,13 @@ export default function About() {
         </p>
         <div className="mt-6">
           <Table head={['Test', 'Checks', 'Against']} rows={[
-            [<File path="tests/run_tests.py" />, '285 checks: the assembler word for word, bad input, CRLF files and re-assembly of its own disassembly; every # EXPECT program on every CPU and VM configuration; exact pipeline timing; kernel behaviour.',
+            [<File path="tests/run_tests.py" />, '289 checks: the assembler word for word, bad input, CRLF files and re-assembly of its own disassembly; every # EXPECT program on every CPU and VM configuration; exact pipeline timing and datapath signals; kernel behaviour.',
               'An independent reference encoder and expected results'],
             [<File path="tests/fuzz.py" />, 'Random programs on every CPU and VM configuration, with 2 to 5 tiny frames; also several programs running as processes.',
               'A Python RV32IM model'],
             [<File path="tests/test_vmm.py" />, 'FIFO, LRU, Clock and Optimal replacement and the TLB.', 'Independent Python models'],
-            [<File path="tests/test_wasm.mjs" />, '58 checks that the WebAssembly build gives exactly the same results as the native simulator.', 'Native rvsim'],
+            [<File path="tests/test_cache.py" />, 'Every cache access of 360 runs (test programs, examples, random-access programs; 5 configurations; both CPU models): hit, set, way, eviction, write-back and cycles, and results identical to a run without caches.', 'A Python cache model'],
+            [<File path="tests/test_wasm.mjs" />, '91 checks that the WebAssembly build gives exactly the same results as the native simulator, cycle by cycle.', 'Native rvsim'],
             [<code>vmsim --selftest</code>, 'Built-in memory manager checks: faults, protection, pinning, eviction order.', 'Expected results'],
           ]} />
         </div>
@@ -87,7 +89,7 @@ export default function About() {
             'No copy-on-write, shared memory or memory-mapped files; one hardware thread.',
             'A fault service blocks the CPU; disk I/O does not overlap with another process.',
             'The web app runs one program at a time; several processes need the command line.',
-            'No caches: memory accesses take one cycle unless paging adds time.',
+            'Caches are a timing model with blocking misses and no write buffer; there is one level, no L2.',
           ].map((l) => <li key={l} className="flex gap-2"><span className="text-fg-3" aria-hidden>–</span>{l}</li>)}
         </ul>
       </Block>

@@ -143,6 +143,11 @@ PTE *VMM::pte(int pid, uint32_t vpn) {
     return e == p->second.pt.end() ? nullptr : &e->second;
 }
 
+uint32_t VMM::physical(int pid, uint32_t vaddr) const {
+    const PTE *e = pte(pid, vaddr >> pageShift_);
+    return e && e->present ? e->frame * cfg_.pageSize + (vaddr & pageMask_) : 0xFFFFFFFFu;
+}
+
 const PTE *VMM::pte(int pid, uint32_t vpn) const {
     std::map<int, Process>::const_iterator p = procs_.find(pid);
     if (p == procs_.end()) return nullptr;
