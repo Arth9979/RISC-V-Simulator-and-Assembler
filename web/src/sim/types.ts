@@ -117,6 +117,7 @@ export interface Cycle {
   stages: Record<StageName, Slot>
   stalled: boolean
   flushed: boolean
+  breakpoint?: boolean
   forwards: Forward[]
   mem?: MemAccess
   bp?: PredictorUpdate

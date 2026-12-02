@@ -14,6 +14,7 @@ export type Request =
   | { id: number; type: 'snapshot'; eventsFrom: number; withVm: boolean }
   | { id: number; type: 'memory'; pid: number; addr: number; words: number }
   | { id: number; type: 'listing'; pid: number }
+  | { id: number; type: 'breakpoints'; pcs: number[] }
 
 let module: MainModule | null = null
 let sim: Simulator | null = null
@@ -76,6 +77,13 @@ onmessage = async (e: MessageEvent<Request>) => {
         return reply(req.id, JSON.parse(s.memory(req.pid, req.addr, req.words)))
       case 'listing':
         return reply(req.id, JSON.parse(s.listing(req.pid)))
+      case 'breakpoints': {
+        const l = new module!.UIntList()
+        for (const pc of req.pcs) l.push_back(pc)
+        s.setBreakpoints(l)
+        l.delete()
+        return reply(req.id, null)
+      }
     }
   } catch (err) {
     postMessage({ id: req.id, ok: false, error: String(err) })

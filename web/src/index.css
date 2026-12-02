@@ -188,6 +188,29 @@
 .editor .cm-focused {
   outline: none;
 }
+.editor .cm-bp-gutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  cursor: pointer;
+}
+.editor .cm-bp-gutter .cm-gutterElement:hover::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--tone-red) 35%, transparent);
+}
+.editor .cm-bp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--tone-red);
+}
+.editor .cm-bp-gutter .cm-gutterElement:has(.cm-bp-dot)::before {
+  display: none;
+}
 .editor .cm-stage {
   position: relative;
 }

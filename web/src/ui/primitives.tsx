@@ -155,6 +155,33 @@ export function Drawer({ open, onOpenChange, title, children, footer }:
   )
 }
 
+// ---------------------------------------------------------------- modal (centred dialog)
+export function Modal({ open, onOpenChange, title, children, footer, width = 'max-w-md' }:
+  { open: boolean; onOpenChange: (v: boolean) => void; title: string; children: ReactNode; footer?: ReactNode; width?: string }) {
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/50" />
+        <DialogPrimitive.Content aria-describedby={undefined}
+          className={cn('fixed top-1/2 left-1/2 z-50 w-[calc(100%-32px)] -translate-x-1/2 -translate-y-1/2 rounded-md border border-line bg-surface focus:outline-none', width)}>
+          <header className="flex h-11 items-center border-b border-line px-4">
+            <DialogPrimitive.Title className="text-[13px] font-semibold">{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Close asChild>
+              <IconButton icon={X} label="Close" className="ml-auto" />
+            </DialogPrimitive.Close>
+          </header>
+          <div className="max-h-[70vh] overflow-auto px-4 py-3 scroll-thin">{children}</div>
+          {footer && <footer className="flex justify-end gap-2 border-t border-line px-4 py-2.5">{footer}</footer>}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  )
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="num inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-elevated px-1 text-2xs text-fg-2">{children}</kbd>
+}
+
 // ---------------------------------------------------------------- KPI
 export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone }) {
   return (

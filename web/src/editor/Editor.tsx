@@ -1,12 +1,14 @@
 // Assembly editor: CodeMirror 6 with RISC-V highlighting, assembler diagnostics, and markers for the
 // source lines of the instructions currently in the pipeline.
-import { useEffect, useRef } from 'react'
-import { EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
+import { useEffect, useRef, type RefObject } from 'react'
+import { EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
   EditorView,
+  GutterMarker,
   drawSelection,
+  gutter,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
@@ -86,18 +88,73 @@ const stageField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
+// ---- breakpoints: gutter markers that move with their lines while the program is edited
+class BreakpointMarker extends GutterMarker {
+  toDOM() {
+    const el = document.createElement('div')
+    el.className = 'cm-bp-dot'
+    return el
+  }
+}
+const bpMarker = new BreakpointMarker()
+const toggleBp = StateEffect.define<number>()          // document position of the line
+const setBps = StateEffect.define<number[]>()          // line numbers
+const bpField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(set, tr) {
+    set = set.map(tr.changes)
+    for (const e of tr.effects) {
+      if (e.is(toggleBp)) {
+        let on = false
+        set.between(e.value, e.value, () => { on = true })
+        set = on ? set.update({ filter: (from) => from !== e.value }) : set.update({ add: [bpMarker.range(e.value)] })
+      } else if (e.is(setBps)) {
+        const lines = e.value.filter((n) => n >= 1 && n <= tr.state.doc.lines).sort((a, b) => a - b)
+        set = RangeSet.of(lines.map((n) => bpMarker.range(tr.state.doc.line(n).from)))
+      }
+    }
+    return set
+  },
+})
+const bpLines = (state: EditorState) => {
+  const out: number[] = []
+  state.field(bpField).between(0, state.doc.length, (from) => { out.push(state.doc.lineAt(from).number) })
+  return [...new Set(out)]
+}
+const bpGutter = gutter({
+  class: 'cm-bp-gutter',
+  markers: (v) => v.state.field(bpField),
+  initialSpacer: () => bpMarker,
+  renderEmptyElements: true, // every line gets a cell, so the hover hint shows where to click
+  domEventHandlers: {
+    mousedown(view, line) {
+      view.dispatch({ effects: toggleBp.of(line.from) })
+      return true
+    },
+  },
+})
+
+export interface EditorApi {
+  toggleBreakpointAtCursor: () => void
+}
+
 interface Props {
   value: string
   onChange: (value: string) => void
   diagnostics: Diagnostic[]
   stageLines: Map<number, StageName[]>
+  breakpoints: number[]                       // initial line numbers; later changes come from the editor
+  onBreakpoints: (lines: number[]) => void
+  apiRef?: RefObject<EditorApi | null>
 }
 
-export function Editor({ value, onChange, diagnostics, stageLines }: Props) {
+export function Editor({ value, onChange, diagnostics, stageLines, breakpoints, onBreakpoints, apiRef }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+  const onBpRef = useRef(onBreakpoints)
+  onBpRef.current = onBreakpoints
 
   useEffect(() => {
     const v = new EditorView({
@@ -105,6 +162,8 @@ export function Editor({ value, onChange, diagnostics, stageLines }: Props) {
       state: EditorState.create({
         doc: value,
         extensions: [
+          bpField,
+          bpGutter,
           lineNumbers(),
           highlightActiveLineGutter(),
           history(),
@@ -117,12 +176,18 @@ export function Editor({ value, onChange, diagnostics, stageLines }: Props) {
           stageField,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) onChangeRef.current(u.state.doc.toString())
+            if (u.startState.field(bpField) !== u.state.field(bpField)) onBpRef.current(bpLines(u.state))
           }),
           EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto' } }),
         ],
       }),
     })
     view.current = v
+    v.dispatch({ effects: setBps.of(breakpoints) })
+    if (apiRef)
+      apiRef.current = {
+        toggleBreakpointAtCursor: () => v.dispatch({ effects: toggleBp.of(v.state.doc.lineAt(v.state.selection.main.head).from) }),
+      }
     return () => v.destroy()
     // the editor is created once; later `value` changes are applied below
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,7 +195,9 @@ export function Editor({ value, onChange, diagnostics, stageLines }: Props) {
 
   useEffect(() => {
     const v = view.current
-    if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } })
+    // a different program was loaded (example or file): its old breakpoints no longer apply
+    if (v && v.state.doc.toString() !== value)
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, effects: setBps.of([]) })
   }, [value])
 
   useEffect(() => {

@@ -2,6 +2,7 @@ import { BarChart3, GitBranch } from 'lucide-react'
 import { cn, EmptyState, Kpi, Pill, Section, td, th } from '../ui/primitives'
 import { TONE, type Tone } from '../ui/semantics'
 import { shortHex } from '../format'
+import { Split } from '../ui/Split'
 import type { Cycle, MachineState, PredictorState } from '../sim/types'
 
 const fmt = (n: number) => n.toLocaleString('en-US')
@@ -28,13 +29,15 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
         <Kpi label="IPC" value={s.cycles && s.instructions ? (s.instructions / s.cycles).toFixed(3) : '–'} sub="instructions / cycle" />
         <Kpi label="Stall cycles" value={fmt(stalls)} sub={`${pct(stalls, s.cycles)} of all cycles`} tone={stalls ? 'amber' : undefined} />
       </div>
-      <div className="grid min-h-0 flex-1 gap-2 xl:grid-cols-2">
-        <div className="flex min-h-0 flex-col gap-2 overflow-auto scroll-thin">
-          <Mix state={state} />
-          <Hazards state={state} pipelined={pipelined} forwarding={forwarding} />
-          {state.vm && <VmSummary state={state} />}
-        </div>
-        <Predictor predictor={predictor} state={state} cycle={cycle} pipelined={pipelined} />
+      <div className="min-h-0 flex-1">
+        <Split id="analytics" initial={0.5} minFirst={320} minSecond={320}>
+          <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto scroll-thin">
+            <Mix state={state} />
+            <Hazards state={state} pipelined={pipelined} forwarding={forwarding} />
+            {state.vm && <VmSummary state={state} />}
+          </div>
+          <Predictor predictor={predictor} state={state} cycle={cycle} pipelined={pipelined} />
+        </Split>
       </div>
     </div>
   )
@@ -146,7 +149,7 @@ const STATE_CLASS = [
 function Predictor({ predictor, state, cycle, pipelined }: { predictor: PredictorState | null; state: MachineState; cycle: Cycle | null; pipelined: boolean }) {
   if (!pipelined || !predictor)
     return (
-      <Section title="Branch predictor">
+      <Section title="Branch predictor" className="h-full">
         <EmptyState icon={GitBranch} title="No branch predictor in the single-cycle CPU">
           Every instruction completes before the next one is fetched, so there is nothing to predict.
         </EmptyState>
@@ -160,7 +163,7 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
   const used = predictor.entries.filter((e) => e.valid).length
   const active = cycle?.bp
   return (
-    <Section title="Branch predictor" bodyClassName="flex flex-col"
+    <Section title="Branch predictor" className="h-full" bodyClassName="flex flex-col"
              actions={<Pill tone="blue">{mode}</Pill>}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-3 py-2">
         {predictor.kind !== 'static' && <span className="num text-xs text-fg-2">{predictor.entries.length} entries · {used} used · direct-mapped</span>}

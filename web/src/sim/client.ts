@@ -54,6 +54,9 @@ export class SimulatorClient {
   memory(pid: number, addr: number, words: number) {
     return this.call<number[], 'memory'>('memory', { pid, addr, words })
   }
+  setBreakpoints(pcs: number[]) {
+    return this.call<null, 'breakpoints'>('breakpoints', { pcs })
+  }
   listing(pid: number) {
     return this.call<Listing, 'listing'>('listing', { pid })
   }

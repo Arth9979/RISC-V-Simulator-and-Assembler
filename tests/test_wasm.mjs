@@ -93,6 +93,30 @@ try {
   }
 
   const sim = new Module.Simulator();
+  {
+    const src = readFileSync(join(root, "examples", "bubblesort.asm"), "utf8");
+    JSON.parse(sim.load(list([src]), list(["b"]), defaults));
+    const r = JSON.parse(sim.run(1e9));
+    const final = JSON.parse(sim.state(false)).stats.cycles;
+    const cycles = r.cycles.map((c) => c.cycle);
+    report("run keeps the last 256 cycles", r.cycles.length === 256 && cycles[255] === final &&
+      cycles.every((c, i) => i === 0 || c > cycles[i - 1]) ? [] : [`${r.cycles.length} cycles, last ${cycles.at(-1)}, final ${final}`]);
+
+    const bps = new Module.UIntList();
+    bps.push_back(0x20); // "sw t3, 0(t0)": the first store of a swap
+    sim.setBreakpoints(bps);
+    bps.delete();
+    JSON.parse(sim.load(list([src]), list(["b"]), defaults));
+    const first = JSON.parse(sim.run(1e9));
+    const again = JSON.parse(sim.run(1e9));
+    const last = first.cycles.at(-1);
+    report("breakpoints set through the binding pause the run", first.status === "breakpoint" && last.breakpoint &&
+      last.stages.IF.pc === 0x20 && again.status === "breakpoint" && again.cycle > first.cycle
+      ? [] : [`${first.status} at ${first.cycle}, then ${again.status} at ${again.cycle}`]);
+    const none = new Module.UIntList();
+    sim.setBreakpoints(none);
+    none.delete();
+  }
   const asm = JSON.parse(sim.assemble(".text\naddi x1, x0, 1\nfoo x2\n"));
   report("assemble reports errors with line numbers",
     !asm.ok && asm.errors.length === 1 && asm.errors[0].line === 3 ? [] : [JSON.stringify(asm)]);

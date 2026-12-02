@@ -125,10 +125,12 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     return j.str();
 }
 
-std::string cycleJson(const Machine &m) {
-    const CycleInfo &ci = m.lastCycle();
+std::string cycleJson(const Machine &m) { return cycleJson(m.lastCycle()); }
+
+std::string cycleJson(const CycleInfo &ci) {
     Json j;
-    j.beginObject().field("cycle", m.stats().cycles).field("pid", ci.pid).field("pc", m.pc());
+    j.beginObject().field("cycle", ci.cycle).field("pid", ci.pid).field("pc", ci.pc);
+    if (ci.breakpoint) j.field("breakpoint", true);
     j.key("stages").beginObject();
     for (int s = 0; s < 5; s++) {
         j.key(stageName(static_cast<Stage>(s)));

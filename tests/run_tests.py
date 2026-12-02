@@ -467,6 +467,19 @@ def test_behaviour(sim, scratch, report, selected):
         report.check(name, [] if state and state["status"] == "breakpoint" and state["processes"][0]["registers"][8] == 1
                      else [str(state and state["status"])])
 
+    name = "behaviour/breakpoints pause before the instruction runs"
+    if selected(name):
+        src = prog(".text\naddi x5, x0, 0\nloop: addi x5, x5, 1\naddi x6, x0, 3\nblt x5, x6, loop\naddi x7, x0, 9\naddi x8, x0, 1\n")
+        errors = []
+        for flags in ([], ["--single-cycle"]):
+            state, r = simulate(sim, [src], flags + ["--break", "0x10"], scratch)
+            regs = state["processes"][0]["registers"] if state else []
+            if not state or state["status"] != "breakpoint" or regs[7] != 0 or r.returncode != 0:
+                errors.append("%s: status %s, x7=%s" % (flags, state and state["status"], regs[7] if regs else None))
+            elif flags and regs[5] != 3:
+                errors.append("single-cycle: x5=%d at the breakpoint, want 3" % regs[5])
+        report.check(name, errors)
+
     name = "behaviour/trace reports memory accesses and predictor updates"
     if selected(name):
         trace = os.path.join(scratch, "trace2.jsonl")

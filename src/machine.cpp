@@ -200,7 +200,18 @@ Status Machine::step() {
     else stepSingleCycle();
     stats_.cycles += 1 + pendingStall_;
     stats_.vmStallCycles += pendingStall_;
+    if (status_ == Status::Running && !breakpoints_.empty()) {
+        const Slot &f = last_.stage[static_cast<int>(Stage::IF)];
+        bool hit = cfg_.model == CpuModel::Pipelined ? f.valid && f.trap == Trap::None && breakpoints_.count(f.pc)
+                                                     : breakpoints_.count(pc_) != 0;
+        if (hit) {
+            status_ = Status::Breakpoint;
+            last_.breakpoint = true;
+        }
+    }
     if (status_ == Status::Running && stats_.cycles >= cfg_.maxCycles) status_ = Status::CycleLimit;
+    last_.cycle = stats_.cycles;
+    last_.pc = pc_;
     return status_;
 }
 

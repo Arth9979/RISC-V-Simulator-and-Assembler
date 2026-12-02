@@ -1,9 +1,11 @@
-import { useEffect, useRef } from 'react'
-import { Cpu } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { ArrowRightToLine, Cpu } from 'lucide-react'
 import { ABI, formatWord, hex, shortHex, type Radix } from '../format'
-import { STAGES, type Cycle, type ProcessState, type StageName } from '../sim/types'
-import { cn, EmptyState, Pill, Section, Segmented } from '../ui/primitives'
+import { STAGES, type Cycle, type ProcessState, type Region, type StageName } from '../sim/types'
+import { Button, cn, EmptyState, Pill, Section, Segmented } from '../ui/primitives'
 import { EVENT_TONE, STAGE_TONE, TONE, type Tone } from '../ui/semantics'
+import { Split } from '../ui/Split'
 
 const STAGE_TITLE: Record<StageName, string> = { IF: 'Fetch', ID: 'Decode', EX: 'Execute', MEM: 'Memory', WB: 'Write back' }
 
@@ -12,39 +14,50 @@ interface Props {
   history: Cycle[]
   singleCycle: boolean
   proc: ProcessState | undefined
+  regions: Region[]
   radix: Radix
   onRadix: (r: Radix) => void
+  onShowAddress: (addr: number) => void
 }
 
-export function PipelineView({ cycle, history, singleCycle, proc, radix, onRadix }: Props) {
+export function PipelineView({ cycle, history, singleCycle, proc, regions, radix, onRadix, onShowAddress }: Props) {
+  const stages = (
+    <Section title={singleCycle ? 'Single-cycle CPU' : 'Stages'} className="h-full"
+             actions={cycle && <span className="num text-2xs text-fg-3">cycle {cycle.cycle.toLocaleString()}</span>}>
+      {!cycle ? (
+        <EmptyState icon={Cpu} title="Pipeline idle">Press Step (F10) to advance one clock cycle, or Run (F5) to execute to the end.</EmptyState>
+      ) : (
+        <div className="space-y-3 p-3">
+          {singleCycle ? <SingleCycle cycle={cycle} /> : <Stages cycle={cycle} />}
+          <Activity cycle={cycle} />
+        </div>
+      )}
+    </Section>
+  )
+  const registers = (
+    <Section title="Registers" className="h-full"
+             actions={<Segmented label="Register format" value={radix} onChange={onRadix}
+                                 options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} />}>
+      {proc ? <Registers registers={proc.registers} pc={proc.pc} radix={radix} cycle={cycle?.cycle ?? 0} regions={regions} onShowAddress={onShowAddress} />
+        : <p className="p-3 text-xs text-fg-3">Registers appear once the program starts.</p>}
+    </Section>
+  )
+  const diagram = (
+    <Section title="Timing diagram" className="h-full" bodyClassName="overflow-hidden"
+             actions={<span className="num text-2xs text-fg-3">{history.length.toLocaleString()} cycles recorded · scroll for earlier ones</span>}>
+      <Diagram history={history} />
+    </Section>
+  )
   return (
-    <div className="grid h-full min-h-0 gap-2 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="flex min-h-0 flex-col gap-2">
-        <Section title={singleCycle ? 'Single-cycle CPU' : 'Stages'} className="shrink-0" bodyClassName="overflow-visible"
-                 actions={cycle && <span className="num text-2xs text-fg-3">cycle {cycle.cycle.toLocaleString()}</span>}>
-          {!cycle ? (
-            <EmptyState icon={Cpu} title="Pipeline idle">Press Step to advance one clock cycle, or Run to execute to the end.</EmptyState>
-          ) : (
-            <div className="space-y-3 p-3">
-              {singleCycle ? <SingleCycle cycle={cycle} /> : <Stages cycle={cycle} />}
-              <Activity cycle={cycle} />
-            </div>
-          )}
-        </Section>
-        {!singleCycle && (
-          <Section title="Timing diagram" className="min-h-48 flex-1"
-                   actions={<span className="text-2xs text-fg-3">recent cycles · newest on the right</span>}>
-            <Diagram history={history} />
-          </Section>
-        )}
-      </div>
-      <Section title="Registers" className="max-lg:max-h-[720px]"
-               actions={<Segmented label="Register format" value={radix} onChange={onRadix}
-                                   options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} />}>
-        {proc ? <Registers registers={proc.registers} pc={proc.pc} radix={radix} cycle={cycle?.cycle ?? 0} />
-          : <p className="p-3 text-xs text-fg-3">Registers appear once the program starts.</p>}
-      </Section>
-    </div>
+    <Split id="pipeline" initial={0.76} minFirst={360} minSecond={230}>
+      {singleCycle ? stages : (
+        <Split id="pipeline-stages" orientation="vertical" initial={0.36} minFirst={110} minSecond={120}>
+          {stages}
+          {diagram}
+        </Split>
+      )}
+      {registers}
+    </Split>
   )
 }
 
@@ -92,6 +105,7 @@ function Stages({ cycle }: { cycle: Cycle }) {
               {squashed && <Pill tone="red">squashed</Pill>}
               {s.mispredicted && <Pill tone="red">mispredicted</Pill>}
               {s.trap && <Pill tone="red">{s.trap}</Pill>}
+              {st === 'IF' && cycle.breakpoint && <Pill tone="amber">breakpoint</Pill>}
             </div>
           </div>
         )
@@ -118,6 +132,7 @@ function Activity({ cycle }: { cycle: Cycle }) {
       text: `${cycle.mem.size} byte${cycle.mem.size > 1 ? 's' : ''} at ${shortHex(cycle.mem.addr)} = ${shortHex(cycle.mem.value)}` })
   if (cycle.stalled) rows.push({ tone: 'amber', label: 'Stall', text: 'ID waits for an operand; a bubble enters EX' })
   if (cycle.flushed) rows.push({ tone: 'red', label: 'Flush', text: 'mispredicted in EX: IF and ID squashed' })
+  if (cycle.breakpoint) rows.push({ tone: 'amber', label: 'Break', text: `breakpoint: instruction at ${shortHex(cycle.stages.IF.pc ?? cycle.pc)} fetched; press Step or Run to continue` })
   for (const e of cycle.events) rows.push({ tone: EVENT_TONE[e.kind], label: 'Kernel', text: e.text })
   if (rows.length === 0) return <p className="text-2xs text-fg-3">No forwarding, memory access, stall or flush this cycle.</p>
   return (
@@ -132,61 +147,120 @@ function Activity({ cycle }: { cycle: Cycle }) {
   )
 }
 
-// Rows: instructions in fetch order; columns: cycles; cells: the stage the instruction was in.
+// ---------------------------------------------------------------- timing diagram
+// Rows: instructions in fetch order. Columns: recorded cycles. Both axes scroll; only visible rows render.
+const ROW_H = 22
+const COL_W = 34
+const LABEL_W = 210
+const HEADER_H = 24
+
+interface Row { seq: number; text: string; cells: { col: number; st: StageName; squashed: boolean; held: boolean }[] }
+
 function Diagram({ history }: { history: Cycle[] }) {
-  const cycles = history.slice(-24)
-  if (cycles.length < 2)
-    return <p className="p-3 text-xs text-fg-3">Step a few cycles to build the diagram. Run only keeps the final cycle.</p>
-  const rows = new Map<number, string>()
-  for (const c of cycles)
-    for (const st of STAGES) {
-      const s = c.stages[st]
-      if (s.valid && s.seq !== undefined && !rows.has(s.seq)) rows.set(s.seq, s.text ?? s.trap ?? '')
+  const scroller = useRef<HTMLDivElement>(null)
+  const [follow, setFollow] = useState(true)
+  const rows = useMemo(() => {
+    const bySeq = new Map<number, Row>()
+    history.forEach((c, col) => {
+      for (const st of STAGES) {
+        const s = c.stages[st]
+        if (!s.valid || s.seq === undefined) continue
+        let r = bySeq.get(s.seq)
+        if (!r) bySeq.set(s.seq, (r = { seq: s.seq, text: s.text ?? s.trap ?? '', cells: [] }))
+        r.cells.push({ col, st, squashed: c.flushed && (st === 'IF' || st === 'ID'), held: st === 'ID' && c.stalled })
+      }
+    })
+    return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+  }, [history])
+
+  const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => ROW_H, overscan: 10 })
+  const colsV = useVirtualizer({ horizontal: true, count: history.length, getScrollElement: () => scroller.current, estimateSize: () => COL_W, overscan: 8 })
+
+  // Follow the newest cycle unless the user has scrolled away from it.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && follow) {
+      el.scrollLeft = el.scrollWidth
+      el.scrollTop = el.scrollHeight
     }
-  const seqs = [...rows.keys()].sort((a, b) => a - b).slice(-18)
+  }, [history.length, follow])
+  useEffect(() => {
+    if (history.length === 0) setFollow(true)
+  }, [history.length])
+  // The diagram is a diagonal: scrolling to earlier cycles also brings the instructions of those cycles into view.
+  const lastLeft = useRef(0)
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - COL_W
+    if (atEnd !== follow) setFollow(atEnd)
+    if (Math.abs(el.scrollLeft - lastLeft.current) >= 1 && !atEnd) {
+      const firstCol = Math.max(0, Math.floor(el.scrollLeft / COL_W))
+      let lo = 0, hi = rows.length - 1
+      while (lo < hi) { // first row that is still in the pipeline at or after the first visible cycle
+        const mid = (lo + hi) >> 1
+        const lastCol = rows[mid].cells[rows[mid].cells.length - 1]?.col ?? 0
+        if (lastCol < firstCol) lo = mid + 1
+        else hi = mid
+      }
+      el.scrollTop = lo * ROW_H
+    }
+    lastLeft.current = el.scrollLeft
+  }
+
+  if (history.length < 1)
+    return <p className="p-3 text-xs text-fg-3">Step or run the program to record cycles. Scroll left to see earlier ones.</p>
+
+  const width = LABEL_W + history.length * COL_W
   return (
-    <div className="p-3">
-      <table className="border-separate border-spacing-px">
-        <thead>
-          <tr>
-            <th className="sticky left-0 z-10 bg-surface pr-3 text-left text-2xs font-medium text-fg-2">Instruction</th>
-            {cycles.map((c) => <th key={c.cycle} className="num w-9 pb-1 text-center text-2xs font-normal text-fg-3">{c.cycle}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {seqs.map((seq) => (
-            <tr key={seq}>
-              <td className="sticky left-0 z-10 max-w-56 truncate bg-surface pr-3"><code className="text-2xs text-fg-2">{rows.get(seq)}</code></td>
-              {cycles.map((c) => {
-                const st = STAGES.find((s) => c.stages[s].valid && c.stages[s].seq === seq)
-                if (!st) return <td key={c.cycle} className="h-5 bg-canvas/40" />
-                const squashed = c.flushed && (st === 'IF' || st === 'ID')
-                const held = st === 'ID' && c.stalled
-                const tone = held ? TONE.amber : squashed ? TONE.red : TONE[STAGE_TONE[st]]
-                return (
-                  <td key={c.cycle} className={cn('num h-5 text-center text-2xs font-semibold', tone.soft, tone.text, squashed && 'line-through')}
-                      title={held ? 'stalled in ID' : squashed ? 'squashed' : undefined}>
-                    {st}
-                  </td>
-                )
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="mt-3 flex flex-wrap gap-3 text-2xs text-fg-3">
-        {STAGES.map((st) => (
-          <span key={st} className="flex items-center gap-1.5">
-            <span className={cn('size-2 rounded-[2px]', TONE[STAGE_TONE[st]].bar)} />{STAGE_TITLE[st]}
-          </span>
-        ))}
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-tamber" />stalled</span>
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-tred" />squashed</span>
+    <div className="relative h-full">
+      <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto scroll-thin">
+        <div className="relative" style={{ width, height: HEADER_H + rowsV.getTotalSize() }}>
+          {/* cycle numbers */}
+          <div className="sticky top-0 z-20 bg-surface" style={{ width, height: HEADER_H }}>
+            <div className="sticky left-0 z-30 flex h-full items-center border-r border-line-subtle bg-surface px-3 text-2xs font-medium text-fg-2" style={{ width: LABEL_W }}>
+              Instruction
+            </div>
+            {colsV.getVirtualItems().map((v) => (
+              <div key={v.index} className="num absolute top-0 flex h-full items-center justify-center text-2xs text-fg-3"
+                   style={{ left: LABEL_W + v.start, width: COL_W }}>
+                {history[v.index].cycle}
+              </div>
+            ))}
+          </div>
+          {/* instructions */}
+          {rowsV.getVirtualItems().map((v) => {
+            const r = rows[v.index]
+            return (
+              <div key={r.seq} className="absolute left-0" style={{ top: HEADER_H + v.start, height: ROW_H, width }}>
+                <div className="sticky left-0 z-10 flex h-full items-center border-r border-line-subtle bg-surface px-3" style={{ width: LABEL_W }}>
+                  <code className="truncate text-2xs text-fg-2" title={r.text}>{r.text}</code>
+                </div>
+                {r.cells.map((c) => {
+                  const tone = c.held ? TONE.amber : c.squashed ? TONE.red : TONE[STAGE_TONE[c.st]]
+                  return (
+                    <div key={c.col} title={c.held ? 'stalled in ID' : c.squashed ? 'squashed' : `cycle ${history[c.col].cycle}: ${STAGE_TITLE[c.st]}`}
+                         className={cn('num absolute top-px flex items-center justify-center text-2xs font-semibold', tone.soft, tone.text, c.squashed && 'line-through')}
+                         style={{ left: LABEL_W + c.col * COL_W + 1, width: COL_W - 2, height: ROW_H - 2 }}>
+                      {c.st}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
       </div>
+      {!follow && (
+        <Button size="sm" icon={ArrowRightToLine} className="absolute right-3 bottom-3 z-30" onClick={() => setFollow(true)}>
+          Latest
+        </Button>
+      )}
     </div>
   )
 }
 
+// ---------------------------------------------------------------- registers
 function usePrevious<T>(value: T): T | undefined {
   const ref = useRef<T | undefined>(undefined)
   const prev = ref.current
@@ -196,8 +270,10 @@ function usePrevious<T>(value: T): T | undefined {
   return prev
 }
 
-function Registers({ registers, pc, radix, cycle }: { registers: number[]; pc: number; radix: Radix; cycle: number }) {
+function Registers({ registers, pc, radix, cycle, regions, onShowAddress }:
+  { registers: number[]; pc: number; radix: Radix; cycle: number; regions: Region[]; onShowAddress: (a: number) => void }) {
   const prev = usePrevious(registers)
+  const isAddress = (v: number) => v !== 0 && regions.some((r) => v >= r.start && v < Math.max(r.end, r.start + 1))
   return (
     <div className="text-xs">
       <div className="flex h-6 items-center border-b border-line px-3">
@@ -211,7 +287,14 @@ function Registers({ registers, pc, radix, cycle }: { registers: number[]; pc: n
                className={cn('flex h-5 items-center border-b border-line-subtle px-3 last:border-0', changed && 'flash-change')}>
             <span className="num w-9 text-fg-3">x{r}</span>
             <span className="w-10 text-fg-2">{ABI[r]}</span>
-            <span className={cn('num ml-auto', v === 0 ? 'text-fg-3' : 'text-fg')}>{formatWord(v, radix)}</span>
+            {isAddress(v) ? (
+              <button type="button" onClick={() => onShowAddress(v)} title="Show this address in Memory"
+                      className="num ml-auto text-fg underline decoration-line-strong underline-offset-2 hover:text-tblue hover:decoration-tblue">
+                {formatWord(v, radix)}
+              </button>
+            ) : (
+              <span className={cn('num ml-auto', v === 0 ? 'text-fg-3' : 'text-fg')}>{formatWord(v, radix)}</span>
+            )}
           </div>
         )
       })}
