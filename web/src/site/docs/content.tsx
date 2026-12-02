@@ -24,7 +24,7 @@ function Overview() {
         [<C>rvasm</C>, 'Assembles RISC-V assembly into a .mc machine-code listing.'],
         [<C>rvsim</C>, 'Runs .asm or .mc programs on the 5-stage pipeline or the single-cycle CPU, with optional demand paging and several processes.'],
         [<C>vmsim</C>, 'Drives the virtual memory manager without a CPU, for page-replacement experiments.'],
-        ['Web app', 'The simulator compiled to WebAssembly, with views of the pipeline, memory, paging, statistics and kernel events.'],
+        ['Web app', 'The simulator compiled to WebAssembly, with views of the pipeline, datapath, memory, paging, caches, processes, statistics and kernel events.'],
       ]} />
       <p>
         All of them sit on one C++17 library in <C>src/</C> that has no global state and does no file or console I/O.
@@ -52,6 +52,15 @@ loop:   add  t0, t0, t1
       <CodeBlock lang="shell" code={`$ rvsim sum.asm
 $ rvsim sum.asm --single-cycle
 $ rvsim sum.asm --vm --frames 4 --policy clock`} />
+
+      <H2 id="sharing">Sharing a program</H2>
+      <p>
+        The share button next to Open and Save in the web app makes a link that opens your programs with your settings,
+        breakpoints and the page you are on. Everything is packed, compressed, into the part of the link after
+        the <C>#</C>, which browsers never send to a server: nothing is uploaded or stored, and the link keeps working as
+        long as the site exists. Anyone with the link can read the code. Opening a link asks first if it would replace
+        unsaved edits.
+      </p>
 
       <H2 id="where-next">Where to go next</H2>
       <ul>
@@ -232,7 +241,9 @@ sw   t5, 0(s0)      # no stall: MEM/WB -> MEM`} />
       <H2 id="breakpoints">Breakpoints</H2>
       <p>
         <C>--break ADDR</C> (or a click left of a line number in the web app) pauses the run when the instruction at
-        that address is fetched in the pipeline, or just before it executes in the single-cycle CPU.
+        that address is fetched in the pipeline, or just before it executes in the single-cycle CPU. Every process's
+        code starts at address 0, so with several processes <C>--break 2:0x10</C> names the process; a plain address
+        stops in any of them. In the web app a breakpoint belongs to the process of its editor tab.
       </p>
 
       <H2 id="datapath-view">The datapath view</H2>
@@ -404,7 +415,19 @@ status: finished
 pid 1 (counter.asm): exit, exit code 1300, 1506 instructions
 pid 2 (summer.asm): exit, exit code 0, 1007 instructions
   output: 20100`} />
-      <Callout>The web app runs one program at a time; use the command line for several processes.</Callout>
+      <p>
+        In the web app every editor tab is a process: <strong>+</strong> next to the tabs adds an empty program, an
+        example or a file (up to 8), and <em>Open example → Two processes</em> loads the pair above. The
+        <strong> Processes</strong> page lists each process with its state, exit code, instructions and share of the CPU, and
+        draws the schedule as a timeline of turns. The register and memory panels have a process picker that follows
+        the running process by default, the Output tab shows each process's console, and the timing diagram tags every
+        instruction with its process. The time slice and switch cost are under Settings, Processes.
+      </p>
+      <p>
+        A context switch saves the registers and PC, flushes the pipeline and resets the branch predictor, since every
+        process's code starts at 0 and the predictor is indexed by PC alone. With virtual memory it also costs
+        <C> --switch-cycles</C>; on ideal memory only the pipeline refill.
+      </p>
 
       <H2 id="limits">Limits</H2>
       <ul>
@@ -476,7 +499,7 @@ function Cli() {
         [<C>--predictor P</C>, <C>2bit</C>, <><C>static</C>, <C>1bit</C> or <C>2bit</C>.</>],
         [<C>--btb N</C>, '16', 'Branch target buffer entries.'],
         [<C>--max-cycles N</C>, '10000000', 'Stop a runaway program (exit status 3).'],
-        [<C>--break ADDR</C>, '–', 'Pause when the instruction at ADDR is fetched. Repeatable.'],
+        [<C>--break [PID:]ADDR</C>, '–', 'Pause when the instruction at ADDR is fetched, in process PID if given (any process otherwise). Repeatable.'],
       ]} />
       <H3 id="rvsim-memory">Memory</H3>
       <Table head={['Option', 'Default', 'Meaning']} rows={[

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Search } from 'lucide-react'
 import { cn, Pill, Segmented, th } from '../ui/primitives'
@@ -19,6 +19,7 @@ interface Props {
   cycle: number
   version: number
   jump: { addr: number; nonce: number } | null
+  picker?: ReactNode            // which process's memory (when there are several)
 }
 
 type Unit = 'word' | 'byte'
@@ -29,7 +30,7 @@ const hex2 = (b: number) => b.toString(16).padStart(2, '0')
 const hex8 = (w: number) => (w >>> 0).toString(16).padStart(8, '0')
 const ascii = (b: number) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '·')
 
-export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle, version, jump }: Props) {
+export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle, version, jump, picker }: Props) {
   const regionView = (name: string): View | null => {
     const r = regions.find((x) => x.name === name)
     if (!r) return null
@@ -124,6 +125,7 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
+        {picker}
         <div className="flex gap-1" role="group" aria-label="Jump to segment">
           {segments.map(({ n, v }) => (
             <button key={n} type="button" disabled={!v} onClick={() => v && setView(v)}

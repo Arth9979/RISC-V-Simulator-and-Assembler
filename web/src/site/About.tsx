@@ -64,13 +64,14 @@ export default function About() {
         </p>
         <div className="mt-6">
           <Table head={['Test', 'Checks', 'Against']} rows={[
-            [<File path="tests/run_tests.py" />, '289 checks: the assembler word for word, bad input, CRLF files and re-assembly of its own disassembly; every # EXPECT program on every CPU and VM configuration; exact pipeline timing and datapath signals; kernel behaviour.',
+            [<File path="tests/run_tests.py" />, '290 checks: the assembler word for word, bad input, CRLF files and re-assembly of its own disassembly; every # EXPECT program on every CPU and VM configuration; exact pipeline timing and datapath signals; kernel behaviour.',
               'An independent reference encoder and expected results'],
             [<File path="tests/fuzz.py" />, 'Random programs on every CPU and VM configuration, with 2 to 5 tiny frames; also several programs running as processes.',
               'A Python RV32IM model'],
             [<File path="tests/test_vmm.py" />, 'FIFO, LRU, Clock and Optimal replacement and the TLB.', 'Independent Python models'],
             [<File path="tests/test_cache.py" />, 'Every cache access of 360 runs (test programs, examples, random-access programs; 5 configurations; both CPU models): hit, set, way, eviction, write-back and cycles, and results identical to a run without caches.', 'A Python cache model'],
-            [<File path="tests/test_wasm.mjs" />, '91 checks that the WebAssembly build gives exactly the same results as the native simulator, cycle by cycle.', 'Native rvsim'],
+            [<File path="tests/test_wasm.mjs" />, '92 checks that the WebAssembly build gives exactly the same results as the native simulator, cycle by cycle.', 'Native rvsim'],
+            [<File path="tests/test_share.mjs" />, 'Share links survive a round trip; damaged, oversized and hostile links are rejected or cleaned before they reach the simulator.', 'Expected payloads'],
             [<code>vmsim --selftest</code>, 'Built-in memory manager checks: faults, protection, pinning, eviction order.', 'Expected results'],
           ]} />
         </div>
@@ -86,9 +87,8 @@ export default function About() {
           {[
             'RV32IM only: no floating point, compressed instructions, CSRs or privilege modes.',
             'The kernel is C++ code, not RISC-V code running on the simulated CPU.',
-            'No copy-on-write, shared memory or memory-mapped files; one hardware thread.',
+            'No copy-on-write, shared memory or memory-mapped files; one hardware thread; round-robin scheduling only.',
             'A fault service blocks the CPU; disk I/O does not overlap with another process.',
-            'The web app runs one program at a time; several processes need the command line.',
             'Caches are a timing model with blocking misses and no write buffer; there is one level, no L2.',
           ].map((l) => <li key={l} className="flex gap-2"><span className="text-fg-3" aria-hidden>–</span>{l}</li>)}
         </ul>

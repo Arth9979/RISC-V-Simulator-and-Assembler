@@ -63,11 +63,10 @@ export default function Examples() {
                 tags={[...PROCESS_EXAMPLE.topics.map((t) => ({ t, mono: false })), { t: '--quantum 50', mono: true }]}
                 source={PROCESS_EXAMPLE.files.map((f) => `# ---- ${f.name}\n${f.source}`).join('\n')}
                 action={
-                  <div className="w-full space-y-2">
+                  <div className="w-full space-y-3">
+                    <a href={appLink(PROCESS_EXAMPLE.id)} className="btn-primary h-9 px-3.5 text-sm">Open in Simulator <ArrowRight className="size-4" aria-hidden /></a>
+                    <p className="flex items-center gap-1.5 pt-1 text-xs text-fg-3"><Terminal className="size-3.5" aria-hidden /> Or on the command line:</p>
                     <CodeBlock lang="shell" code={`$ ${PROCESS_EXAMPLE.command}`} />
-                    <p className="flex items-center gap-1.5 text-xs text-fg-3">
-                      <Terminal className="size-3.5" aria-hidden /> Command line only: the web app runs one program at a time.
-                    </p>
                   </div>
                 } />
         )}

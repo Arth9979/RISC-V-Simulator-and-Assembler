@@ -121,8 +121,8 @@ export default function Home() {
           </div>
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle">
             {[
-              ['289', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
-              ['91', 'checks that the WebAssembly build matches native rvsim, cycle by cycle'],
+              ['290', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
+              ['92', 'checks that the WebAssembly build matches native rvsim, cycle by cycle'],
               ['RV32IM', 'differential fuzzing against a Python model, with 2–5 tiny frames'],
               ['360', 'cache runs replayed access by access through an independent Python model'],
             ].map(([v, l]) => (

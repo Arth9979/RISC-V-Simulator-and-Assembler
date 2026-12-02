@@ -36,20 +36,23 @@ Every page works on a phone; in the simulator, panels stack instead of sitting s
 The simulator itself is a dark, high-density workbench, with a light theme available as a toggle:
 
 - **Top bar** (always visible): Step, Step 10, Animate (adjustable speed), Run, Pause and Reset, plus status, cycle count and CPI. A gear opens Settings in a side drawer, with every command-line option applied by an explicit Apply & reset.
-- **Program sidebar** (collapsible): the editor, with live error checking and markers showing which pipeline stage each line's instruction is in, or the program's output.
+- **Program sidebar** (collapsible): the editor, with live error checking and markers showing which pipeline stage each line's instruction is in, or the programs' output. Each editor tab is a program that runs as its own process; `+` adds an empty program, an example or a file (up to 8).
 - **Pages** (with their own URLs, so the back button works):
   - *Pipeline:* stage cards, this cycle's forwarding, memory access, stalls and flushes, a timing diagram, and all 32 registers.
   - *Datapath:* the 5-stage pipelined datapath, live. Every wire carries this cycle's value, active paths take their stage's colour, and forwarding, stalls and flushes are highlighted. Hover a wire or block for its value; click it to pin an inspector and dim everything unconnected. It can show values on every wire, hide control lines, zoom and pan, and step back through recorded cycles.
   - *Memory:* code, data, heap and stack views; word or byte cells; hex, dec or ASCII; the word read or written this cycle highlighted; PC, SP and heap-break markers.
   - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
   - *Cache:* the instruction and data caches line by line (tag, valid, dirty, replacement order), each access split into tag, set index and offset with its hit or miss, eviction and cost, and hit rates and stall cycles.
+  - *Processes:* every process with its state, exit code, instructions and share of the CPU, and the round-robin schedule drawn as a timeline of turns.
   - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
   - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
 More features:
 - **Resizable panels:** drag the gaps between panels to resize them, or use the arrow keys on a focused gap; double-click a gap to reset. Sizes are remembered.
 - **Pipeline history:** the timing diagram keeps up to 2,000 recorded cycles (a Run records its last 256). Scroll left for earlier cycles; the matching instructions scroll into view with them.
-- **Breakpoints:** click left of a line number, or press F9, to set one; Run and Animate pause when that instruction is fetched.
+- **Breakpoints:** click left of a line number, or press F9, to set one; Run and Animate pause when that instruction is fetched by the process of that tab.
+- **Several processes:** the register and memory panels have a process picker (following the running process by default), the Output tab shows every process's console, and the timing diagram tags each instruction with its process.
+- **Share links:** the share button copies a link that opens your programs with your settings, breakpoints and current page. Everything is compressed into the part after the `#`, which never reaches a server, so nothing is uploaded or stored.
 - **Files:** open and save `.asm` files with Ctrl+O and Ctrl+S. Before an example or a file replaces unsaved edits, the app asks first.
 - **Register links:** a register holding an address links to it in Memory.
 - **Keyboard shortcuts** (press `?` for the full list):
@@ -57,7 +60,7 @@ More features:
   - F5 to run or pause;
   - F6 to animate;
   - Shift+F5 to reset;
-  - Alt+1–7 to switch pages;
+  - Alt+1–8 to switch pages;
   - Ctrl+B to toggle the sidebar.
 
 Colours mean the same thing everywhere: blue fetch and reads, green decode, hits and writes, amber execute, stalls and dirty pages, purple memory, pink forwarding, teal write-back, red flushes, faults and kills.
@@ -82,6 +85,7 @@ build/rvsim examples/fib.mc --single-cycle    # .mc files are loaded directly
 build/rvsim prog.asm --no-forwarding --predictor 1bit
 build/rvsim prog.asm --json state.json --trace cycles.jsonl
 build/rvsim a.asm b.asm --vm --frames 4 --page-size 256 --policy lru --quantum 50   # two processes
+build/rvsim a.asm b.asm --break 2:0x10        # pause when process 2 fetches 0x10
 build/rvasm program.asm program.mc            # just assemble
 ```
 
@@ -204,13 +208,14 @@ Each instruction line gives the address, the instruction word, its disassembly (
 ## Tests
 
 ```bash
-python3 tests/run_tests.py            # builds, then ~280 checks
+python3 tests/run_tests.py            # builds, then ~290 checks
 python3 tests/fuzz.py -n 200 --vm     # random programs vs. a Python RV32IM model, every CPU / VM configuration
 python3 tests/fuzz.py -n 100 --multi  # random programs running concurrently as processes
 python3 tests/test_vmm.py             # replacement policies and TLB vs. independent Python models
 python3 tests/test_cache.py           # every cache access vs. an independent Python cache model
 python3 tools/vm_benchmark.py         # page-replacement comparison on generated workloads
 node tests/test_wasm.mjs build/rvsim  # the WebAssembly module vs. the native simulator (after npm run wasm)
+node --experimental-strip-types tests/test_share.mjs  # share links: round trips and damaged or hostile links
 ```
 
 `run_tests.py` covers:
@@ -218,7 +223,7 @@ node tests/test_wasm.mjs build/rvsim  # the WebAssembly module vs. the native si
 - **The assembler:** it is checked word for word against an independent reference encoder, against rejected bad input, against CRLF line endings, and against re-assembly of its own disassembly.
 - **The `# EXPECT` programs in `tests/programs`:** each runs in every CPU and VM configuration.
 - **Exact pipeline timing:** stalls, the absence of false stalls, and misprediction cost.
-- **Kernel behaviour:** exit, illegal instructions, breakpoints and the cycle limit.
+- **Kernel behaviour:** exit, illegal instructions, breakpoints (including per-process ones) and the cycle limit.
 - **The virtual memory scenarios in `tests/vm_programs`.**
 
 ## Layout
@@ -235,7 +240,7 @@ src/
   cli/           rvasm, rvsim
   tools/         vmsim
   wasm/          JavaScript bindings (Emscripten embind)
-web/             React + TypeScript website and simulator (Vite): src/site is the website, app/ the simulator
+web/             React + TypeScript website and simulator (Vite): src/site is the website, app/ the simulator, src/share.ts share links
 examples/        sample programs (.asm, also offered in the web app) and .mc files; processes/ runs as two processes
 tests/           regression tests, fuzzer, test programs
 tools/           vm_benchmark.py

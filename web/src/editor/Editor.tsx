@@ -139,6 +139,7 @@ export interface EditorApi {
 }
 
 interface Props {
+  docId: string                               // which file: each keeps its own undo history and breakpoints
   value: string
   onChange: (value: string) => void
   diagnostics: Diagnostic[]
@@ -148,57 +149,71 @@ interface Props {
   apiRef?: RefObject<EditorApi | null>
 }
 
-export function Editor({ value, onChange, diagnostics, stageLines, breakpoints, onBreakpoints, apiRef }: Props) {
+export function Editor({ docId, value, onChange, diagnostics, stageLines, breakpoints, onBreakpoints, apiRef }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
+  const states = useRef(new Map<string, EditorState>())   // files not on screen
+  const shown = useRef(docId)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
   const onBpRef = useRef(onBreakpoints)
   onBpRef.current = onBreakpoints
 
-  useEffect(() => {
-    const v = new EditorView({
-      parent: host.current!,
-      state: EditorState.create({
-        doc: value,
-        extensions: [
-          bpField,
-          bpGutter,
-          lineNumbers(),
-          highlightActiveLineGutter(),
-          history(),
-          drawSelection(),
-          highlightActiveLine(),
-          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-          riscv,
-          syntaxHighlighting(highlight),
-          lintGutter(),
-          stageField,
-          EditorView.updateListener.of((u) => {
-            if (u.docChanged) onChangeRef.current(u.state.doc.toString())
-            if (u.startState.field(bpField) !== u.state.field(bpField)) onBpRef.current(bpLines(u.state))
-          }),
-          EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto' } }),
-        ],
-      }),
+  const create = (doc: string, lines: number[]) => {
+    const state = EditorState.create({
+      doc,
+      extensions: [
+        bpField,
+        bpGutter,
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        history(),
+        drawSelection(),
+        highlightActiveLine(),
+        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+        riscv,
+        syntaxHighlighting(highlight),
+        lintGutter(),
+        stageField,
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) onChangeRef.current(u.state.doc.toString())
+          if (u.startState.field(bpField) !== u.state.field(bpField)) onBpRef.current(bpLines(u.state))
+        }),
+        EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto' } }),
+      ],
     })
+    return state.update({ effects: setBps.of(lines) }).state
+  }
+
+  useEffect(() => {
+    const v = new EditorView({ parent: host.current!, state: create(value, breakpoints) })
     view.current = v
-    v.dispatch({ effects: setBps.of(breakpoints) })
     if (apiRef)
       apiRef.current = {
         toggleBreakpointAtCursor: () => v.dispatch({ effects: toggleBp.of(v.state.doc.lineAt(v.state.selection.main.head).from) }),
       }
     return () => v.destroy()
-    // the editor is created once; later `value` changes are applied below
+    // the editor is created once; later `value` and `docId` changes are applied below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     const v = view.current
-    // a different program was loaded (example or file): its old breakpoints no longer apply
-    if (v && v.state.doc.toString() !== value)
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, effects: setBps.of([]) })
-  }, [value])
+    if (!v) return
+    if (shown.current !== docId) {
+      // another file: keep this one's state (undo history, cursor) and bring back the other's
+      states.current.set(shown.current, v.state)
+      shown.current = docId
+      const saved = states.current.get(docId)
+      states.current.delete(docId)
+      v.setState(saved && saved.doc.toString() === value ? saved : create(value, breakpoints))
+      v.dispatch({ effects: setStageLines.of(stageLines) })
+    } else if (v.state.doc.toString() !== value) {
+      // a different program was loaded into this file (example or file): its old breakpoints no longer apply
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, effects: setBps.of(breakpoints) })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docId, value])
 
   useEffect(() => {
     const v = view.current
@@ -211,7 +226,7 @@ export function Editor({ value, onChange, diagnostics, stageLines, breakpoints, 
         return { from: line.from, to: line.to, severity: 'error', message: d.message }
       })
     v.dispatch(setDiagnostics(v.state, cm))
-  }, [diagnostics])
+  }, [diagnostics, docId])
 
   useEffect(() => {
     view.current?.dispatch({ effects: setStageLines.of(stageLines) })

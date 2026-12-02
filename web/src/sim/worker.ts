@@ -13,8 +13,9 @@ export type Request =
   | { id: number; type: 'pause' }
   | { id: number; type: 'snapshot'; eventsFrom: number; withVm: boolean }
   | { id: number; type: 'memory'; pid: number; addr: number; words: number }
+  | { id: number; type: 'events'; from: number; max: number }
   | { id: number; type: 'listing'; pid: number }
-  | { id: number; type: 'breakpoints'; pcs: number[] }
+  | { id: number; type: 'breakpoints'; pids: number[]; pcs: number[] }
 
 let module: MainModule | null = null
 let sim: Simulator | null = null
@@ -76,13 +77,16 @@ onmessage = async (e: MessageEvent<Request>) => {
         })
       case 'memory':
         return reply(req.id, JSON.parse(s.memory(req.pid, req.addr, req.words)))
+      case 'events':
+        return reply(req.id, JSON.parse(s.events(req.from, req.max)))
       case 'listing':
         return reply(req.id, JSON.parse(s.listing(req.pid)))
       case 'breakpoints': {
-        const l = new module!.UIntList()
-        for (const pc of req.pcs) l.push_back(pc)
-        s.setBreakpoints(l)
-        l.delete()
+        const pids = new module!.UIntList(), pcs = new module!.UIntList()
+        req.pids.forEach((pid, i) => { pids.push_back(pid); pcs.push_back(req.pcs[i]) })
+        s.setProcessBreakpoints(pids, pcs)
+        pids.delete()
+        pcs.delete()
         return reply(req.id, null)
       }
     }

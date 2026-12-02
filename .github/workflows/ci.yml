@@ -42,6 +42,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja && cmake --build build --target rvsim
           node tests/test_wasm.mjs build/rvsim
+      - name: Share links
+        run: node --experimental-strip-types tests/test_share.mjs
       - name: Build the web app
         run: cd web && npm ci && npm run build
       - uses: actions/upload-pages-artifact@v4

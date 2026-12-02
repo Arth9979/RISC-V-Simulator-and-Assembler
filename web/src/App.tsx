@@ -1,34 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  BookOpen, ChevronsRight, Code2, Download, FastForward, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, RotateCcw,
-  Settings, StepForward, Sun, Terminal,
+  BookOpen, Check, ChevronsRight, Code2, Copy, Download, FastForward, FilePlus2, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen,
+  Pause, Play, Plus, RotateCcw, Settings, Share2, StepForward, Sun, Terminal, X,
 } from 'lucide-react'
 import { Editor, type EditorApi } from './editor/Editor'
-import { EXAMPLES } from './examples'
+import { EXAMPLES, PROCESS_EXAMPLE } from './examples'
 import type { Radix } from './format'
+import { changedOptions, decodeShare, encodeShare, FRAGMENT, MAX_PROGRAMS, uniqueName } from './share'
 import { SimulatorClient } from './sim/client'
 import {
   DEFAULT_OPTIONS, STAGES,
-  type Cycle, type Diagnostic, type Listing, type Options, type SimEvent, type Snapshot, type StageName, type Status,
+  type Cycle, type Diagnostic, type Listing, type Options, type ProcessState, type SimEvent, type Snapshot, type StageName, type Status,
 } from './sim/types'
 import { PipelineView } from './views/PipelineView'
 import { DatapathView } from './views/DatapathView'
 import { CachesView } from './views/CacheView'
 import { MemoryView } from './views/MemoryView'
 import { VmView } from './views/VmView'
+import { ProcessesView } from './views/ProcessesView'
 import { AnalyticsView } from './views/AnalyticsView'
 import { EventsView } from './views/EventsView'
 import { SettingsDrawer } from './views/SettingsDrawer'
 import { Button, cn, CountBadge, IconButton, Kbd, Modal, Pill, Tip, TooltipProvider } from './ui/primitives'
+import { pidTone, TONE } from './ui/semantics'
 import { Split } from './ui/Split'
 import { COMPACT, useMedia } from './ui/useMedia'
 
-const STORAGE_SOURCE = 'rvsim.source'
-const STORAGE_NAME = 'rvsim.filename'
+const STORAGE_FILES = 'rvsim.files'
 const STORAGE_OPTIONS = 'rvsim.options'
 const STORAGE_THEME = 'rvsim.theme'
 const STORAGE_SIDEBAR = 'rvsim.sidebar'
-const STORAGE_BREAKPOINTS = 'rvsim.breakpoints'
 const HISTORY = 2000 // cycles kept for the timing diagram
 
 function readStorage(key: string): string | null {
@@ -54,14 +55,55 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
+// ---------------------------------------------------------------- programs: one editor tab per process
+interface ProgramFile {
+  id: string              // stable across renames and reordering (the editor keeps per-file state by it)
+  name: string
+  source: string
+  saved: string           // the text last opened or saved: edits since then would be lost by replacing it
+  breakpoints: number[]   // editor line numbers
+}
+interface Workspace { files: ProgramFile[]; active: number }
+
+let nextFileId = 0
+const makeFile = (name: string, source: string, breakpoints: number[] = []): ProgramFile =>
+  ({ id: `f${++nextFileId}`, name, source, saved: source, breakpoints })
+const edited = (f: ProgramFile) => f.source !== f.saved && f.source.trim() !== ''
+
+const NEW_PROGRAM = `# A process of its own: same virtual addresses as the others, separate pages.
+.text
+        li   t0, 0
+        li   t1, 100
+loop:   addi t0, t0, 1
+        blt  t0, t1, loop
+        mv   a0, t0
+        li   a7, 93          # exit(a0)
+        ecall
+`
+
+function initialWorkspace(): Workspace {
+  const stored = readJson<{ files?: Partial<ProgramFile>[]; active?: number } | null>(STORAGE_FILES, null)
+  const files = (Array.isArray(stored?.files) ? stored.files : [])
+    .filter((f) => typeof f?.name === 'string' && typeof f.source === 'string')
+    .slice(0, MAX_PROGRAMS)
+    .map((f) => ({ ...makeFile(f.name!, f.source!, Array.isArray(f.breakpoints) ? f.breakpoints : []), saved: typeof f.saved === 'string' ? f.saved : f.source! }))
+  if (files.length) return { files, active: Math.min(Math.max(stored?.active ?? 0, 0), files.length - 1) }
+  // earlier versions kept a single program under these keys
+  const source = readStorage('rvsim.source') ?? EXAMPLES[0]?.source ?? '.text\n'
+  return { files: [makeFile(readStorage('rvsim.filename') ?? 'program.asm', source, readJson<number[]>('rvsim.breakpoints', []))], active: 0 }
+}
+
 // ---------------------------------------------------------------- pages (hash routes)
-const PAGES = ['pipeline', 'datapath', 'memory', 'vm', 'cache', 'analytics', 'events'] as const
+const PAGES = ['pipeline', 'datapath', 'memory', 'vm', 'cache', 'processes', 'analytics', 'events'] as const
 type Page = (typeof PAGES)[number]
-const PAGE_TITLE: Record<Page, string> = { pipeline: 'Pipeline', datapath: 'Datapath', memory: 'Memory', vm: 'Virtual memory', cache: 'Cache', analytics: 'Analytics', events: 'Events' }
+const PAGE_TITLE: Record<Page, string> = {
+  pipeline: 'Pipeline', datapath: 'Datapath', memory: 'Memory', vm: 'Virtual memory', cache: 'Cache', processes: 'Processes', analytics: 'Analytics', events: 'Events',
+}
+const isPage = (p: unknown): p is Page => PAGES.includes(p as Page)
 
 function pageFromHash(): Page {
-  const p = window.location.hash.replace(/^#\/?/, '') as Page
-  return PAGES.includes(p) ? p : 'pipeline'
+  const p = window.location.hash.replace(/^#\/?/, '')
+  return isPage(p) ? p : 'pipeline'
 }
 function usePage(): [Page, (p: Page) => void] {
   const [page, setPage] = useState<Page>(pageFromHash)
@@ -81,15 +123,16 @@ const SHORTCUTS: [string[], string][] = [
   [['Esc'], 'Pause'],
   [['Shift', 'F5'], 'Reset (assemble and restart)'],
   [['F9'], 'Toggle a breakpoint on the current editor line'],
-  [['Alt', '1 – 7'], 'Pipeline, Datapath, Memory, Virtual memory, Cache, Analytics, Events'],
+  [['Alt', '1 – 8'], 'Pipeline, Datapath, Memory, Virtual memory, Cache, Processes, Analytics, Events'],
   [['Ctrl', 'B'], 'Show or hide the program sidebar'],
-  [['Ctrl', 'S'], 'Save the program as a .asm file'],
-  [['Ctrl', 'O'], 'Open a .asm file'],
+  [['Ctrl', 'S'], 'Save the program in this tab as a .asm file'],
+  [['Ctrl', 'O'], 'Open a .asm file into this tab'],
   [['?'], 'This list'],
 ]
 
 type Busy = 'idle' | 'running' | 'animating'
 type SidebarState = 'code' | 'output' | 'closed'
+interface Confirm { title: string; body: ReactNode; action: string; run: () => void; save: ProgramFile[] }
 
 export default function App() {
   const client = useMemo(() => new SimulatorClient(), [])
@@ -101,16 +144,14 @@ export default function App() {
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [source, setSource] = useState(() => readStorage(STORAGE_SOURCE) ?? EXAMPLES[0]?.source ?? '.text\n')
-  const [fileName, setFileName] = useState(() => readStorage(STORAGE_NAME) ?? 'program.asm')
-  const [baseline, setBaseline] = useState(source) // last program loaded from an example or a file
-  const [pendingReplace, setPendingReplace] = useState<{ source: string; name: string; options?: Options } | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [ws, setWs] = useState<Workspace>(initialWorkspace)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
   const compact = useMedia(COMPACT)
-  const [breakpoints, setBreakpoints] = useState<number[]>(() => readJson(STORAGE_BREAKPOINTS, []))
   const [options, setOptions] = useState<Options>(() => ({ ...DEFAULT_OPTIONS, ...readJson<Partial<Options>>(STORAGE_OPTIONS, {}) }))
-  const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
-  const [liveListing, setLiveListing] = useState<Listing | null>(null)
-  const [listing, setListing] = useState<Listing | null>(null)
+  const [checks, setChecks] = useState<Record<string, { errors: Diagnostic[]; listing: Listing | null }>>({})
+  const [listings, setListings] = useState<Listing[]>([])   // per pid - 1, from the last load
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [prevSnapshot, setPrevSnapshot] = useState<Snapshot | null>(null)
   const [events, setEvents] = useState<SimEvent[]>([])
@@ -122,6 +163,7 @@ export default function App() {
   const [speed, setSpeed] = useState(4)
   const [version, setVersion] = useState(0)
   const [jump, setJump] = useState<{ addr: number; nonce: number } | null>(null)
+  const [viewPid, setViewPid] = useState<number | null>(null)  // null: follow the running process
 
   const loadedKey = useRef<string | null>(null)
   const stopAnimation = useRef(false)
@@ -129,52 +171,92 @@ export default function App() {
   const snapshotRef = useRef<Snapshot | null>(null)
   const editorApi = useRef<EditorApi | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const fileMode = useRef<'replace' | 'add'>('replace')
+  const checkCache = useRef(new Map<string, { errors: Diagnostic[]; listing: Listing | null }>())
 
-  const key = JSON.stringify([source, options])
+  const { files } = ws
+  const file = files[ws.active] ?? files[0]
+  const multi = files.length > 1
+  const key = JSON.stringify([files.map((f) => [f.name, f.source]), options])
   const loaded = loadedKey.current === key
   const status: Status | null = loaded && snapshot ? snapshot.state.status : null
   const lastCycle = loaded && history.length ? history[history.length - 1] : null
   const pipelined = options.model === 'pipelined'
+  const diagnostics = checks[file.id]?.errors ?? []
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     writeStorage(STORAGE_THEME, theme)
   }, [theme])
   useEffect(() => writeStorage(STORAGE_SIDEBAR, sidebar), [sidebar])
-  useEffect(() => writeStorage(STORAGE_SOURCE, source), [source])
-  useEffect(() => writeStorage(STORAGE_NAME, fileName), [fileName])
+  useEffect(() => writeStorage(STORAGE_FILES, JSON.stringify({ files: files.map((f) => ({ name: f.name, source: f.source, saved: f.saved, breakpoints: f.breakpoints })), active: ws.active })), [files, ws.active])
   useEffect(() => writeStorage(STORAGE_OPTIONS, JSON.stringify(options)), [options])
-  useEffect(() => writeStorage(STORAGE_BREAKPOINTS, JSON.stringify(breakpoints)), [breakpoints])
   useEffect(() => {
     client.onProgress = setProgress
   }, [client])
 
-  // Check the program as it is typed; the listing maps editor lines to addresses (for breakpoints).
-  useEffect(() => {
-    const t = setTimeout(() => {
-      client.assemble(source).then((r) => {
-        setDiagnostics(r.errors)
-        if (r.ok && r.listing) setLiveListing(r.listing)
-      }).catch((e) => setError(String(e)))
-    }, 250)
-    return () => clearTimeout(t)
-  }, [client, source])
+  const updateFile = useCallback((id: string, patch: Partial<ProgramFile>) =>
+    setWs((w) => ({ ...w, files: w.files.map((f) => (f.id === id ? { ...f, ...patch } : f)) })), [])
 
-  // Breakpoints live on editor lines; the simulator wants the address of the first instruction of each line.
+  // Check every program as it is typed; the listings map editor lines to addresses (for breakpoints).
+  const sourcesKey = JSON.stringify(files.map((f) => [f.id, f.source]))
   useEffect(() => {
-    if (!liveListing) return
-    const pcs: number[] = []
-    for (const line of breakpoints) {
-      const entry = liveListing.text.find((t) => t.line === line)
-      if (entry) pcs.push(entry.pc)
+    let live = true
+    const t = setTimeout(async () => {
+      try {
+        const cache = checkCache.current
+        if (cache.size > 64) cache.clear()
+        const results: [string, { errors: Diagnostic[]; listing: Listing | null }][] = []
+        for (const f of files) {
+          let r = cache.get(f.source)
+          if (!r) {
+            const a = await client.assemble(f.source)
+            r = { errors: a.errors, listing: a.ok && a.listing ? a.listing : null }
+            cache.set(f.source, r)
+          }
+          results.push([f.id, r])
+        }
+        // while a program has errors, keep its last good listing so breakpoints still map to addresses
+        if (live) setChecks((prev) => Object.fromEntries(results.map(([id, r]) => [id, { errors: r.errors, listing: r.listing ?? prev[id]?.listing ?? null }])))
+      } catch (e) {
+        if (live) setError(String(e))
+      }
+    }, 250)
+    return () => {
+      live = false
+      clearTimeout(t)
     }
-    client.setBreakpoints(pcs).catch((e) => setError(String(e)))
-  }, [client, breakpoints, liveListing])
+    // files is read through sourcesKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, sourcesKey])
+
+  // Breakpoints live on editor lines; the simulator wants (pid, address of the line's first instruction).
+  const bpKey = JSON.stringify(files.map((f) => f.breakpoints))
+  useEffect(() => {
+    const bps: { pid: number; pc: number }[] = []
+    files.forEach((f, i) => {
+      const l = checks[f.id]?.listing
+      if (!l) return
+      for (const line of f.breakpoints) {
+        const entry = l.text.find((t) => t.line === line)
+        if (entry) bps.push({ pid: i + 1, pc: entry.pc })
+      }
+    })
+    client.setBreakpoints(bps).catch((e) => setError(String(e)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, bpKey, checks])
 
   const refresh = useCallback(async () => {
     const s = await client.snapshot(eventsRef.current.length, true)
-    eventsRef.current = eventsRef.current.concat(s.events.events)
-    setEvents(eventsRef.current)
+    let log = eventsRef.current.concat(s.events.events)
+    // a long run can log more events than one snapshot carries
+    for (let k = 0; k < 50 && log.length < s.events.total; k++) {
+      const more = await client.events(log.length)
+      if (!more.events.length) break
+      log = log.concat(more.events)
+    }
+    eventsRef.current = log
+    setEvents(log)
     setPrevSnapshot(snapshotRef.current)
     snapshotRef.current = s
     setSnapshot(s)
@@ -182,28 +264,32 @@ export default function App() {
   }, [client])
 
   const load = useCallback(async (opts: Options, force = false) => {
-    const k = JSON.stringify([source, opts])
+    const k = JSON.stringify([files.map((f) => [f.name, f.source]), opts])
     if (!force && loadedKey.current === k) return true
     setError(null)
-    const r = await client.load([source], [fileName], opts)
+    const r = await client.load(files.map((f) => f.source), files.map((f) => f.name), opts)
     if (!r.ok) {
       loadedKey.current = null
-      setDiagnostics(r.errors.filter((e) => e.line > 0))
       const general = r.errors.filter((e) => e.line === 0).map((e) => e.message)
       setError(general.length ? general.join('; ') : 'The program has errors. Fix the marked lines and try again.')
       setSnapshot(null)
-      if (!general.length) setSidebar('code')
+      if (!general.length) {
+        const bad = files.findIndex((f) => r.errors.some((e) => e.file === f.name && e.line > 0))
+        if (bad >= 0) setWs((w) => ({ ...w, active: bad }))
+        setSidebar('code')
+      }
       return false
     }
     loadedKey.current = k
-    setListing(await client.listing(1))
+    setListings(await Promise.all(files.map((_, i) => client.listing(i + 1))))
+    setViewPid(null)
     setHistory([])
     eventsRef.current = []
     snapshotRef.current = null
     setEvents([])
     await refresh()
     return true
-  }, [client, source, fileName, refresh])
+  }, [client, files, refresh])
 
   const guard = (fn: () => Promise<void>) => fn().catch((e) => setError(String(e)))
   const canStep = busy === 'idle' && status !== 'finished' && status !== 'cycle-limit'
@@ -257,50 +343,120 @@ export default function App() {
     guard(async () => { await load(o, true) })
   }
 
-  // ---------------------------------------------------------------- programs: examples and files
-  const replaceSource = (next: string, name: string, opts?: Options, edited = source !== baseline) => {
-    if (edited && source.trim() && source !== next) {
-      setPendingReplace({ source: next, name, options: opts })
-      return
-    }
-    doReplace(next, name, opts)
-  }
-  const doReplace = (next: string, name: string, opts?: Options) => {
-    setSource(next)
-    setBaseline(next)
-    setFileName(name)
-    setBreakpoints([])
-    if (opts) setOptions(opts)
-    if (sidebar === 'closed' && !compact) setSidebar('code')
+  // ---------------------------------------------------------------- programs: examples, files, tabs, links
+  const ask = (c: Omit<Confirm, 'save'>, at: ProgramFile[]) => {
+    const unsaved = at.filter(edited)
+    if (unsaved.length) setConfirm({ ...c, save: unsaved })
+    else c.run()
   }
 
-  // Links from the website open an example with its recommended settings: /app/?example=<id>
-  useEffect(() => {
+  /** Replace every tab (an example with several processes, a share link, ?example=). */
+  const replaceAll = (programs: { name: string; source: string; breakpoints?: number[] }[], opts?: Options, active = 0, open?: Page) => {
+    const run = () => {
+      const taken = new Set<string>()
+      setWs({ files: programs.map((p) => makeFile(uniqueName(p.name, taken), p.source, p.breakpoints)), active })
+      if (opts) setOptions(opts)
+      if (open) goTo(open)
+      if (sidebar === 'closed' && !compact) setSidebar('code')
+    }
+    const same = programs.length === files.length && programs.every((p, i) => p.source === files[i].source)
+    if (same) run()
+    else ask({ title: programs.length > 1 || multi ? 'Replace your programs?' : 'Replace your program?', action: 'Replace', run,
+      body: <>Opening {programs.length > 1 ? `${programs.length} programs` : <span className="num text-fg">{programs[0].name}</span>} replaces every tab.</> }, files)
+  }
+
+  /** Replace the program in the current tab (an example from the menu, a file). */
+  const replaceActive = (name: string, source: string) => {
+    const target = file
+    const run = () => {
+      const taken = new Set(files.filter((f) => f.id !== target.id).map((f) => f.name))
+      updateFile(target.id, { name: uniqueName(name, taken), source, saved: source, breakpoints: [] })
+      if (sidebar === 'closed' && !compact) setSidebar('code')
+    }
+    if (source === target.source) run()
+    else ask({ title: 'Replace this program?', action: 'Replace', run,
+      body: <>Opening <span className="num text-fg">{name}</span> replaces <span className="num text-fg">{target.name}</span> in this tab.</> }, [target])
+  }
+
+  const addProgram = (name: string, source: string) => {
+    if (files.length >= MAX_PROGRAMS) return
+    setWs((w) => {
+      const f = makeFile(uniqueName(name, new Set(w.files.map((x) => x.name))), source)
+      return { files: [...w.files, f], active: w.files.length }
+    })
+    setAddOpen(false)
+    setSidebar('code')
+  }
+
+  const closeProgram = (i: number) => {
+    const target = files[i]
+    ask({ title: `Close ${target.name}?`, action: 'Close', body: <>It has changes that are not saved to a file.</>,
+      run: () => setWs((w) => {
+        const rest = w.files.filter((f) => f.id !== target.id)
+        const active = w.active > i ? w.active - 1 : Math.min(w.active, rest.length - 1)
+        return { files: rest, active }
+      }) }, [target])
+  }
+
+  const openExample = (id: string) => {
+    if (id === PROCESS_EXAMPLE.id) replaceAll(PROCESS_EXAMPLE.files)
+    else {
+      const ex = EXAMPLES.find((x) => x.id === id)
+      if (ex) replaceActive(`${ex.id}.asm`, ex.source)
+    }
+  }
+  const openProcessExample = () =>
+    replaceAll(PROCESS_EXAMPLE.files, { ...options, ...PROCESS_EXAMPLE.options }, 0, 'processes')
+
+  // Links into the app: /app/?example=<id> (from the website) and #s=... (share links). Share links can
+  // also arrive while the app is open, when one is pasted into the address bar.
+  const openLink = useRef<() => void>(() => {})
+  openLink.current = () => {
     const params = new URLSearchParams(window.location.search)
-    const ex = EXAMPLES.find((x) => x.id === params.get('example'))
-    if (!ex) return
-    window.history.replaceState(null, '', window.location.pathname + window.location.hash)
-    // the program kept from the last visit counts as unsaved work unless it is one of the examples
-    const own = !EXAMPLES.some((x) => x.source === source)
-    replaceSource(ex.source, `${ex.id}.asm`, { ...DEFAULT_OPTIONS, ...ex.options }, own)
-    // runs once, on the first render
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const id = params.get('example')
+    if (id) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+      if (id === PROCESS_EXAMPLE.id) replaceAll(PROCESS_EXAMPLE.files, { ...DEFAULT_OPTIONS, ...PROCESS_EXAMPLE.options }, 0, 'processes')
+      const ex = EXAMPLES.find((x) => x.id === id)
+      if (ex) replaceAll([{ name: `${ex.id}.asm`, source: ex.source }], { ...DEFAULT_OPTIONS, ...ex.options })
+    }
+    const hash = window.location.hash
+    if (hash.startsWith(FRAGMENT)) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/pipeline')
+      decodeShare(hash, DEFAULT_OPTIONS as unknown as Record<string, unknown>)
+        .then((p) => replaceAll(p.programs, { ...DEFAULT_OPTIONS, ...(p.options as Partial<Options>) }, p.active ?? 0, isPage(p.page) ? p.page : 'pipeline'))
+        .catch(() => setError('This share link is damaged or incomplete (it may have been cut off when it was copied), so it could not be opened.'))
+    }
+  }
+  useEffect(() => {
+    openLink.current()
+    const on = () => openLink.current()
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
   }, [])
+
   const openFile = async (f: File) => {
     if (f.size > 2 << 20) {
       setError(`${f.name} is larger than 2 MB; that is not an assembly program.`)
       return
     }
-    replaceSource(await f.text(), f.name)
+    const text = await f.text()
+    if (fileMode.current === 'add') addProgram(f.name, text)
+    else replaceActive(f.name, text)
   }
-  const saveFile = () => {
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/plain' }))
+  const download = (f: ProgramFile) => {
+    const url = URL.createObjectURL(new Blob([f.source], { type: 'text/plain' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = /\.(asm|s)$/i.test(fileName) ? fileName : `${fileName}.asm`
+    a.download = /\.(asm|s)$/i.test(f.name) ? f.name : `${f.name}.asm`
     a.click()
     URL.revokeObjectURL(url)
-    setBaseline(source)
+    updateFile(f.id, { saved: f.source })
+  }
+  const saveFile = () => download(file)
+  const pickFile = (mode: 'replace' | 'add') => {
+    fileMode.current = mode
+    fileInput.current?.click()
   }
 
   // ---------------------------------------------------------------- keyboard shortcuts
@@ -315,61 +471,105 @@ export default function App() {
       else if (e.key === 'F6') { e.preventDefault(); if (busy === 'animating') a.pause(); else if (busy === 'idle') a.animate() }
       else if (e.key === 'F9') { e.preventDefault(); editorApi.current?.toggleBreakpointAtCursor() }
       else if (e.key === 'Escape' && busy !== 'idle') a.pause()
-      else if (e.altKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
+      else if (e.altKey && /^[1-8]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); setSidebar((s) => (s === 'closed' ? 'code' : 'closed')) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); a.saveFile() }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.current?.click() }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); fileMode.current = 'replace'; fileInput.current?.click() }
       else if (e.key === '?' && !typing) { e.preventDefault(); setHelpOpen(true) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, goTo])
 
+  // ---------------------------------------------------------------- processes
+  const procs: ProcessState[] = loaded ? snapshot?.state.processes ?? [] : []
+  const runningPid = procs.find((p) => p.state === 'running')?.pid ?? lastCycle?.pid ?? 1
+  const shownPid = viewPid !== null && procs.some((p) => p.pid === viewPid) ? viewPid : runningPid
+  const proc = procs.find((p) => p.pid === shownPid)
+  const vmProc = loaded ? snapshot?.vm?.processes.find((p) => p.pid === shownPid) : undefined
+  const stats = loaded ? snapshot?.state.stats : undefined
+  const hasOutput = procs.some((p) => p.console)
+
+  // Editor highlights: the stages holding instructions of the program in this tab.
   const stageLines = useMemo(() => {
     const m = new Map<number, StageName[]>()
-    if (!lastCycle || !listing) return m
+    const l = listings[ws.active]
+    if (!lastCycle || !l || lastCycle.pid !== ws.active + 1) return m
     for (const st of STAGES) {
       const s = lastCycle.stages[st]
       if (!s.valid || s.pc === undefined) continue
-      const line = listing.text[s.pc / 4]?.line
+      const line = l.text[s.pc / 4]?.line
       if (line) m.set(line, [...(m.get(line) ?? []), st])
     }
     return m
-  }, [lastCycle, listing])
+  }, [lastCycle, listings, ws.active])
 
-  const fetchMemory = useCallback((addr: number, words: number) => client.memory(1, addr, words), [client])
+  const fetchMemory = useCallback((addr: number, words: number) => client.memory(shownPid, addr, words), [client, shownPid])
   const showAddress = (addr: number) => { setJump({ addr, nonce: Date.now() }); goTo('memory') }
-  const proc = loaded ? snapshot?.state.processes[0] : undefined
-  const vmProc = loaded ? snapshot?.vm?.processes[0] : undefined
-  const stats = loaded ? snapshot?.state.stats : undefined
-  const hasOutput = !!proc?.console
+  const picker = procs.length > 1
+    ? <ProcessPicker procs={procs} value={viewPid} running={runningPid} onChange={setViewPid} />
+    : undefined
 
   const statusPill = busy === 'running' ? <Pill tone="blue">Running · {progress.toLocaleString()}</Pill>
     : busy === 'animating' ? <Pill tone="blue">Animating</Pill>
     : !loaded ? (diagnostics.length ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill> : <Pill>Ready</Pill>)
     : status === 'finished' ? <Pill tone="green">Finished</Pill>
-    : status === 'breakpoint' ? <Pill tone="amber">Breakpoint</Pill>
+    : status === 'breakpoint' ? <Pill tone="amber">Breakpoint{multi ? ` · P${lastCycle?.pid ?? runningPid}` : ''}</Pill>
     : status === 'cycle-limit' ? <Pill tone="red">Cycle limit</Pill>
     : <Pill>Paused</Pill>
 
+  const off = <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
   const badges: Record<Page, ReactNode> = {
     pipeline: null,
     datapath: null,
     memory: null,
-    vm: !options.virtualMemory ? <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
+    vm: !options.virtualMemory ? off
       : loaded && snapshot?.state.vm?.pageFaults ? <CountBadge>{snapshot.state.vm.pageFaults.toLocaleString()}</CountBadge> : null,
-    cache: !options.icache && !options.dcache ? <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
+    cache: !options.icache && !options.dcache ? off
       : loaded && stats?.cacheStallCycles ? <CountBadge>{((snapshot?.state.caches?.icache?.stats.misses ?? 0) + (snapshot?.state.caches?.dcache?.stats.misses ?? 0)).toLocaleString()}</CountBadge> : null,
+    processes: multi ? <CountBadge>{files.length}</CountBadge> : null,
     analytics: pipelined && stats?.mispredictions ? <CountBadge>{stats.mispredictions.toLocaleString()}</CountBadge> : null,
     events: loaded && events.length ? <CountBadge>{events.length.toLocaleString()}</CountBadge> : null,
   }
 
+  const tabs = (
+    <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-line bg-canvas scroll-thin" role="tablist" aria-label="Programs, one process each">
+      {files.map((f, i) => {
+        const active = i === ws.active
+        const bad = !!checks[f.id]?.errors.length
+        return (
+          <div key={f.id} className={cn('flex shrink-0 items-center border-r border-line-subtle', active ? 'bg-surface text-fg' : 'text-fg-2 hover:text-fg')}>
+            <button type="button" role="tab" aria-selected={active} onClick={() => setWs((w) => ({ ...w, active: i }))}
+                    title={multi ? `Process ${i + 1}: ${f.name}` : f.name}
+                    className={cn('flex h-full items-center gap-1.5 border-t-2 pr-1 pl-2.5 text-xs', active ? 'border-focus' : 'border-transparent', !multi && 'pr-3')}>
+              {multi && <span className={cn('num text-[10px] font-semibold', TONE[pidTone(i + 1)].text)}>P{i + 1}</span>}
+              <span className="num max-w-36 truncate">{f.name}</span>
+              {bad ? <span className="size-1.5 rounded-full bg-tred" title="has errors" />
+                : edited(f) ? <span className="text-fg-3" title="edited since it was opened or saved">•</span> : null}
+            </button>
+            {multi && (
+              <button type="button" aria-label={`Close ${f.name}`} title="Close"
+                      onClick={() => closeProgram(i)}
+                      className="mr-1 flex size-5 items-center justify-center rounded text-fg-3 hover:bg-hover hover:text-fg">
+                <X className="size-3" aria-hidden />
+              </button>
+            )}
+          </div>
+        )
+      })}
+      <button type="button" onClick={() => setAddOpen(true)} disabled={files.length >= MAX_PROGRAMS}
+              title={files.length >= MAX_PROGRAMS ? `At most ${MAX_PROGRAMS} processes` : 'Add a program that runs as another process'}
+              className="flex shrink-0 items-center gap-1 px-2.5 text-xs text-fg-3 hover:text-fg disabled:opacity-40">
+        <Plus className="size-3.5" aria-hidden />{!multi && <span>Process</span>}
+        <span className="sr-only">Add a process</span>
+      </button>
+    </div>
+  )
+
   const sidebarPanel = (
     <aside className="flex h-full flex-col border-r border-line bg-surface" aria-label="Program">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
-        <SideTab active={sidebar === 'code'} onClick={() => setSidebar('code')} icon={Code2}>
-          <span className="max-w-40 truncate">{fileName}</span>{source !== baseline && <span className="text-fg-3" title="edited">•</span>}
-        </SideTab>
+        <SideTab active={sidebar === 'code'} onClick={() => setSidebar('code')} icon={Code2}>Code</SideTab>
         <SideTab active={sidebar === 'output'} onClick={() => setSidebar('output')} icon={Terminal}>
           Output{hasOutput && <span className="size-1.5 rounded-full bg-focus" aria-hidden />}
         </SideTab>
@@ -377,15 +577,16 @@ export default function App() {
           {sidebar === 'code' && (diagnostics.length
             ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill>
             : !loaded && snapshot ? <Pill tone="amber">edited · restarts on next step</Pill>
-            : breakpoints.length ? <Pill tone="red" title="click the gutter or press F9 to toggle">{breakpoints.length} breakpoint{breakpoints.length > 1 ? 's' : ''}</Pill> : null)}
+            : file.breakpoints.length ? <Pill tone="red" title="click the gutter or press F9 to toggle">{file.breakpoints.length} breakpoint{file.breakpoints.length > 1 ? 's' : ''}</Pill> : null)}
           <IconButton icon={PanelLeftClose} label="Hide program (Ctrl+B)" onClick={() => setSidebar('closed')} />
         </div>
       </div>
+      {sidebar === 'code' && tabs}
       <div className={cn('min-h-0 flex-1', sidebar !== 'code' && 'hidden')}>
-        <Editor value={source} onChange={setSource} diagnostics={diagnostics} stageLines={stageLines}
-                breakpoints={breakpoints} onBreakpoints={setBreakpoints} apiRef={editorApi} />
+        <Editor docId={file.id} value={file.source} onChange={(v) => updateFile(file.id, { source: v })} diagnostics={diagnostics} stageLines={stageLines}
+                breakpoints={file.breakpoints} onBreakpoints={(b) => updateFile(file.id, { breakpoints: b })} apiRef={editorApi} />
       </div>
-      {sidebar === 'output' && <Output proc={proc} />}
+      {sidebar === 'output' && <Output procs={procs} />}
     </aside>
   )
 
@@ -399,7 +600,8 @@ export default function App() {
             {PAGE_TITLE[p]}{badges[p]}
           </a>
         ))}
-        <div className="ml-auto hidden items-center gap-1 self-center pr-1 xl:flex">
+        {/* chips that do not fit wrap onto a second line, which is clipped: they drop out from the right instead of squeezing */}
+        <div className="ml-auto hidden h-[20px] min-w-0 flex-1 flex-wrap justify-end gap-1 self-center overflow-hidden pl-2 xl:flex">
           <ConfigChip>{pipelined ? '5-stage' : 'single-cycle'}</ConfigChip>
           {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
           {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}</ConfigChip>}
@@ -410,27 +612,34 @@ export default function App() {
       </nav>
       <main className="min-h-0 flex-1 overflow-auto p-2 scroll-thin">
         {page === 'pipeline' && (
-          <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} proc={proc}
+          <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} proc={proc} picker={picker}
                         regions={vmProc?.regions ?? []} radix={radix} onRadix={setRadix} onShowAddress={showAddress} />
         )}
         {page === 'datapath' && <DatapathView history={loaded ? history : []} pipelined={pipelined} />}
         {page === 'memory' && (
           <div className="h-full overflow-hidden rounded-md border border-line bg-surface">
             {proc && vmProc ? (
-              <MemoryView fetch={fetchMemory} regions={vmProc.regions} symbols={listing?.symbols ?? {}} pc={proc.pc}
-                          sp={proc.registers[2]} brk={vmProc.heapBreak > vmProc.heapStart ? vmProc.heapBreak : null}
-                          access={lastCycle?.mem} cycle={lastCycle?.cycle ?? 0} version={version} jump={jump} />
+              <MemoryView key={shownPid} fetch={fetchMemory} regions={vmProc.regions} symbols={listings[shownPid - 1]?.symbols ?? {}} pc={proc.pc}
+                          sp={proc.registers[2]} brk={vmProc.heapBreak > vmProc.heapStart ? vmProc.heapBreak : null} picker={picker}
+                          access={lastCycle?.pid === shownPid ? lastCycle.mem : undefined} cycle={lastCycle?.cycle ?? 0} version={version} jump={jump} />
             ) : <NotStarted />}
           </div>
         )}
         {page === 'vm' && (
           <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} stats={loaded ? snapshot?.state.vm : undefined}
-                  enabled={options.virtualMemory} exited={!!proc && proc.state === 'terminated'}
+                  enabled={options.virtualMemory} exited={procs.length > 0 && procs.every((p) => p.state === 'terminated')}
                   onEnable={() => applyOptions({ ...options, virtualMemory: true })} />
         )}
         {page === 'cache' && (
           <CachesView detail={loaded ? snapshot?.cache ?? null : null} access={lastCycle?.cache} cycle={lastCycle?.cycle ?? 0}
                       enabled={options.icache || options.dcache} onEnable={() => applyOptions({ ...options, icache: true, dcache: true })} />
+        )}
+        {page === 'processes' && (
+          <ProcessesView processes={procs} events={loaded ? events : []} cycles={stats?.cycles ?? 0} quantum={options.quantum}
+                         switchCycles={options.switchCycles} virtualMemory={options.virtualMemory} tlbFlush={options.tlbFlush}
+                         contextSwitches={stats?.contextSwitches ?? 0} shownPid={shownPid} programs={files.map((f) => f.name)}
+                         canAdd={files.length < MAX_PROGRAMS} onAdd={() => setAddOpen(true)} onOpenExample={openProcessExample}
+                         onShow={(pid, p) => { setViewPid(pid); goTo(p) }} />
         )}
         {page === 'analytics' && (
           <AnalyticsView state={loaded ? snapshot?.state ?? null : null} predictor={loaded ? snapshot?.predictor ?? null : null}
@@ -455,16 +664,17 @@ export default function App() {
             <h1 className="hidden text-[13px] font-medium whitespace-nowrap 2xl:block">RISC-V Simulator</h1>
           </a>
           <select className="control w-36 min-w-0 md:w-40" value="" aria-label="Open an example program"
-                  onChange={(e) => {
-                    const ex = EXAMPLES.find((x) => x.id === e.target.value)
-                    if (ex) replaceSource(ex.source, `${ex.id}.asm`)
-                  }}>
+                  onChange={(e) => openExample(e.target.value)}>
             <option value="" disabled>Open example…</option>
             {EXAMPLES.map((ex) => <option key={ex.id} value={ex.id}>{ex.title}</option>)}
+            <optgroup label="Several processes">
+              <option value={PROCESS_EXAMPLE.id}>{PROCESS_EXAMPLE.title}</option>
+            </optgroup>
           </select>
           <div className="flex items-center">
-            <IconButton icon={FolderOpen} label="Open a .asm file (Ctrl+O)" onClick={() => fileInput.current?.click()} />
-            <IconButton icon={Download} label="Save the program (Ctrl+S)" onClick={saveFile} />
+            <IconButton icon={FolderOpen} label="Open a .asm file into this tab (Ctrl+O)" onClick={() => pickFile('replace')} />
+            <IconButton icon={Download} label="Save this tab's program (Ctrl+S)" onClick={saveFile} />
+            <IconButton icon={Share2} label="Share a link to these programs" onClick={() => setShareOpen(true)} />
             <input ref={fileInput} type="file" accept=".asm,.s,.S,.txt" className="hidden" aria-hidden tabIndex={-1}
                    onChange={(e) => {
                      const f = e.target.files?.[0]
@@ -556,19 +766,28 @@ export default function App() {
           </tbody>
         </table>
         <p className="mt-3 text-2xs text-fg-3">
-          Breakpoints: click left of a line number in the editor. In the pipeline the run pauses when that instruction is fetched;
-          in the single-cycle CPU just before it executes. Drag the gaps between panels to resize them; double-click a gap to reset.
+          Breakpoints: click left of a line number in the editor; each one belongs to the process of its tab. In the pipeline
+          the run pauses when that instruction is fetched; in the single-cycle CPU just before it executes. Drag the gaps
+          between panels to resize them; double-click a gap to reset.
         </p>
       </Modal>
 
-      <Modal open={!!pendingReplace} onOpenChange={(v) => !v && setPendingReplace(null)} title="Replace your program?"
+      <AddProcess open={addOpen} onOpenChange={setAddOpen} count={files.length} quantum={options.quantum}
+                  onEmpty={() => addProgram(`program${files.length + 1}.asm`, NEW_PROGRAM)}
+                  onExample={(id) => { const ex = EXAMPLES.find((x) => x.id === id); if (ex) addProgram(`${ex.id}.asm`, ex.source) }}
+                  onFile={() => { setAddOpen(false); pickFile('add') }} />
+
+      <ShareDialog open={shareOpen} onOpenChange={setShareOpen} files={files} active={ws.active} options={options} page={page} />
+
+      <Modal open={!!confirm} onOpenChange={(v) => !v && setConfirm(null)} title={confirm?.title ?? ''}
              footer={<>
-               <Button onClick={() => { saveFile(); }}>Save a copy first</Button>
-               <Button onClick={() => setPendingReplace(null)}>Cancel</Button>
-               <Button variant="primary" onClick={() => { doReplace(pendingReplace!.source, pendingReplace!.name, pendingReplace!.options); setPendingReplace(null) }}>Replace</Button>
+               <Button onClick={() => confirm?.save.forEach(download)}>Save {confirm && confirm.save.length > 1 ? 'copies' : 'a copy'} first</Button>
+               <Button onClick={() => setConfirm(null)}>Cancel</Button>
+               <Button variant="primary" onClick={() => { confirm?.run(); setConfirm(null) }}>{confirm?.action}</Button>
              </>}>
         <p className="text-xs leading-5 text-fg-2">
-          The editor has changes that are not saved to a file. Opening <span className="num text-fg">{pendingReplace?.name}</span> replaces them.
+          {confirm?.body}{' '}
+          {confirm && confirm.save.length > 0 && <>Unsaved changes in {confirm.save.map((f, i) => <span key={f.id}>{i > 0 && ', '}<span className="num text-fg">{f.name}</span></span>)} will be lost.</>}
         </p>
       </Modal>
     </TooltipProvider>
@@ -585,22 +804,133 @@ function SideTab({ active, onClick, icon: Icon, children }: { active: boolean; o
   )
 }
 
-function Output({ proc }: { proc: Snapshot['state']['processes'][number] | undefined }) {
+function ProcessPicker({ procs, value, running, onChange }: { procs: ProcessState[]; value: number | null; running: number; onChange: (pid: number | null) => void }) {
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
-      {proc?.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{proc.console}</pre>
-        : <p className="text-xs text-fg-3">No output yet. Programs print with ecall: a7 = 1 (int), 4 (string), 11 (char).</p>}
-      {proc?.state === 'terminated' && (
-        <p className={cn('mt-3 border-t border-line pt-2 text-xs', proc.reason === 'exit' ? 'text-tgreen' : 'text-tred')}>
-          {proc.reason === 'exit' ? `Exited with code ${proc.exitCode}` : `Killed: ${proc.reason}`}
-        </p>
-      )}
+    <select className="control h-6 max-w-44 text-2xs" aria-label="Process to show" value={value ?? 0}
+            onChange={(e) => onChange(Number(e.target.value) || null)}>
+      <option value={0}>Running process (P{running})</option>
+      {procs.map((p) => <option key={p.pid} value={p.pid}>P{p.pid} · {p.name}</option>)}
+    </select>
+  )
+}
+
+function Exit({ proc }: { proc: ProcessState }) {
+  if (proc.state !== 'terminated') return null
+  return (
+    <p className={cn('mt-2 text-xs', proc.reason === 'exit' ? 'text-tgreen' : 'text-tred')}>
+      {proc.reason === 'exit' ? `Exited with code ${proc.exitCode}` : `Killed: ${proc.reason}`}
+    </p>
+  )
+}
+
+function Output({ procs }: { procs: ProcessState[] }) {
+  const hint = <p className="text-xs text-fg-3">No output yet. Programs print with ecall: a7 = 1 (int), 4 (string), 11 (char).</p>
+  if (procs.length <= 1) {
+    const proc = procs[0]
+    return (
+      <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
+        {proc?.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{proc.console}</pre> : hint}
+        {proc && proc.state === 'terminated' && <div className="mt-3 border-t border-line pt-1"><Exit proc={proc} /></div>}
+      </div>
+    )
+  }
+  return (
+    <div className="min-h-0 flex-1 divide-y divide-line overflow-auto scroll-thin">
+      {procs.map((p) => (
+        <section key={p.pid} className="p-3" aria-label={`Output of process ${p.pid}`}>
+          <header className="mb-1.5 flex items-center gap-2 text-2xs">
+            <Pill tone={pidTone(p.pid)}>P{p.pid}</Pill>
+            <span className="num truncate text-fg-2">{p.name}</span>
+            <span className="ml-auto text-fg-3">{p.state}</span>
+          </header>
+          {p.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{p.console}</pre> : <p className="text-2xs text-fg-3">No output.</p>}
+          <Exit proc={p} />
+        </section>
+      ))}
     </div>
   )
 }
 
+function AddProcess({ open, onOpenChange, count, quantum, onEmpty, onExample, onFile }:
+  { open: boolean; onOpenChange: (v: boolean) => void; count: number; quantum: number; onEmpty: () => void; onExample: (id: string) => void; onFile: () => void }) {
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title={`Add process ${count + 1}`} width="max-w-lg">
+      <p className="text-xs leading-5 text-fg-2">
+        Every tab runs as its own process with its own address space. They share the CPU round-robin, {quantum.toLocaleString()} instructions
+        at a time (Settings, Processes), and watch them take turns on the Processes page.
+      </p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <Button icon={FilePlus2} onClick={onEmpty} className="justify-start">Empty program</Button>
+        <Button icon={FolderOpen} onClick={onFile} className="justify-start">Open a .asm file…</Button>
+      </div>
+      <h3 className="mt-4 mb-1.5 text-2xs font-medium tracking-wide text-fg-3 uppercase">Or an example</h3>
+      <ul className="divide-y divide-line-subtle rounded border border-line">
+        {EXAMPLES.map((ex) => (
+          <li key={ex.id}>
+            <button type="button" onClick={() => onExample(ex.id)} className="w-full px-3 py-2 text-left hover:bg-hover">
+              <span className="block text-xs text-fg">{ex.title}</span>
+              <span className="block text-2xs leading-4 text-fg-3">{ex.summary}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  )
+}
+
+function ShareDialog({ open, onOpenChange, files, active, options, page }:
+  { open: boolean; onOpenChange: (v: boolean) => void; files: ProgramFile[]; active: number; options: Options; page: Page }) {
+  const [link, setLink] = useState('')
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const changed = changedOptions(options, DEFAULT_OPTIONS)
+  const bps = files.reduce((n, f) => n + f.breakpoints.length, 0)
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    setLink('')
+    setCopied(null)
+    encodeShare({
+      programs: files.map((f) => ({ name: f.name, source: f.source, breakpoints: f.breakpoints })),
+      options: changed, page: page === 'pipeline' ? undefined : page, active,
+    }).then((text) => {
+      if (!live) return
+      const url = window.location.origin + window.location.pathname + FRAGMENT + text
+      setLink(url)
+      // copied straight away when the browser allows it; otherwise the button does it
+      navigator.clipboard?.writeText(url).then(() => live && setCopied(true), () => {})
+    })
+    return () => { live = false }
+    // the link is made once per opening
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  const copy = () => navigator.clipboard?.writeText(link).then(() => setCopied(true), () => setCopied(false))
+  const what = [
+    files.length > 1 ? `these ${files.length} programs` : <span key="n" className="num text-fg">{files[0].name}</span>,
+    Object.keys(changed).length ? `your settings (${Object.keys(changed).length} changed)` : 'the default settings',
+    bps ? `${bps} breakpoint${bps > 1 ? 's' : ''}` : null,
+    page !== 'pipeline' ? `the ${PAGE_TITLE[page]} page` : null,
+  ].filter(Boolean)
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title="Share" width="max-w-lg">
+      <p className="text-xs leading-5 text-fg-2">
+        The link opens {what.map((w, i) => <span key={i}>{i > 0 && (i === what.length - 1 ? ' and ' : ', ')}{w}</span>)}.
+        The code travels inside the link itself, after the #, so nothing is uploaded or stored anywhere; anyone with the link can read it.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <input readOnly value={link || 'Making the link…'} aria-label="Share link" onFocus={(e) => e.target.select()}
+               className="control num min-w-0 flex-1 text-2xs" />
+        <Button variant="primary" icon={copied ? Check : Copy} onClick={copy} disabled={!link}>{copied ? 'Copied' : 'Copy'}</Button>
+      </div>
+      <p className={cn('mt-2 text-2xs', copied === false ? 'text-tred' : 'text-fg-3')}>
+        {copied === false ? 'The browser blocked the clipboard: select the link and copy it.'
+          : link ? `${link.length.toLocaleString()} characters${link.length > 8000 ? '. Some chat apps cut long links; for large programs, share the .asm files instead.' : ''}` : ' '}
+      </p>
+    </Modal>
+  )
+}
+
 function ConfigChip({ children }: { children: ReactNode }) {
-  return <span className="num rounded-[3px] border border-line px-1.5 text-2xs leading-[18px] text-fg-3">{children}</span>
+  return <span className="num rounded-[3px] border border-line px-1.5 text-2xs leading-[18px] whitespace-nowrap text-fg-3">{children}</span>
 }
 
 function NotStarted() {
