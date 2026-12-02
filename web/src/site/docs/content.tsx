@@ -234,6 +234,15 @@ sw   t5, 0(s0)      # no stall: MEM/WB -> MEM`} />
         that address is fetched in the pipeline, or just before it executes in the single-cycle CPU.
       </p>
 
+      <H2 id="datapath-view">The datapath view</H2>
+      <p>
+        The simulator's <strong>Datapath</strong> page draws this pipeline with its four pipeline registers, the forwarding
+        and hazard units, and every multiplexer, and shows what each wire carries in the current cycle. Hover a wire or
+        block for its value, or click it to pin it in the inspector; unconnected parts dim. <C>--trace</C> reports the
+        same signals for every cycle on the command line.
+      </p>
+      <Try example="hazards">Open the datapath</Try>
+
       <H2 id="single-cycle">Single-cycle CPU</H2>
       <p>
         One instruction per cycle, CPI 1 apart from virtual-memory delays. It is useful as a reference: a program must
