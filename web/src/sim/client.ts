@@ -65,4 +65,9 @@ export class SimulatorClient {
   listing(pid: number) {
     return this.call<Listing, 'listing'>('listing', { pid })
   }
+  /** Stops the worker; pending calls never settle. */
+  dispose() {
+    this.worker.terminate()
+    this.pending.clear()
+  }
 }

@@ -27,7 +27,7 @@ export default function About() {
           ['ISA', 'src/isa.*', 'RV32IM decode, encode, execute and disassemble, from one instruction table.'],
           ['Assembler', 'src/assembler.*', 'Two passes, pseudo-instructions, expressions, file:line diagnostics.'],
           ['Program', 'src/program.*', 'The program image; .mc reader and writer.'],
-          ['Machine', 'src/machine.*', 'The 5-stage pipeline and single-cycle CPU, kernel, branch target buffer, breakpoints.'],
+          ['Machine', 'src/machine.*', 'The 5-stage pipeline and single-cycle CPU, branch target buffer, breakpoints, and the kernel: traps, system calls, sleep and six schedulers.'],
           ['Memory manager', 'src/vmm.*', 'Page tables, frames, TLB, replacement policies, system calls, processes.'],
           ['Caches', 'src/cache.*', 'Set-associative instruction and data caches on physical addresses (timing only).'],
           ['Report', 'src/report.*', 'Final state and per-cycle trace as JSON.'],

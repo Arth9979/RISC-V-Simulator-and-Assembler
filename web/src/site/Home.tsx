@@ -1,7 +1,7 @@
-// The front page: what the project is, the live pipeline, and the four things it models.
+// The front page: what the project is, the live simulator (pipeline, datapath, caches, scheduling), and what it models.
 import type { ReactNode } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { EXAMPLES, optionFlags } from '../examples'
+import { EXAMPLES, PROCESS_EXAMPLES, optionFlags, processExample } from '../examples'
 import { cn } from '../ui/primitives'
 import { STAGE_TONE, TONE } from '../ui/semantics'
 import type { StageName } from '../sim/types'
@@ -14,32 +14,28 @@ export default function Home() {
     <main>
       {/* ------------------------------------------------------------ hero */}
       <section className="mx-auto max-w-6xl px-4 pt-14 pb-10 sm:px-6 sm:pt-20 md:pb-14">
-        <p className="eyebrow">Assembler · Simulator · Virtual memory</p>
+        <p className="eyebrow">Assembler · Pipeline · Caches · Virtual memory · Scheduling</p>
         <h1 className="mt-4 max-w-3xl text-[2.15rem] leading-[1.1] font-semibold tracking-tight text-balance text-fg sm:text-5xl md:text-[3.5rem]">
-          RV32IM Pipeline &amp; Virtual Memory Simulator
+          RV32IM Pipeline, Memory &amp; OS Simulator
         </h1>
         <p className="mt-5 max-w-2xl text-base leading-7 text-fg-2 sm:text-lg sm:leading-8">
-          Write RISC-V assembly, inspect 5-stage pipeline hazards and demand paging, running the same C++17 core via
-          WebAssembly in your browser.
+          Write RISC-V assembly and watch it run: pipeline hazards, the datapath wire by wire, caches, demand paging and
+          processes under six schedulers, all from the same C++17 core, compiled to WebAssembly and running in your browser.
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
           <a href={appLink()} className="btn-primary h-10 px-4 text-sm">Launch Simulator</a>
           <a href={href('docs/')} className="btn-secondary h-10 px-4 text-sm">Read the Docs</a>
         </div>
         <ul className="mt-8 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-fg-3" aria-label="Specifications">
-          {['RV32IM', '5-Stage Pipeline', 'Demand Paging & TLB', 'Zero Backend'].map((s, i) => (
+          {['RV32IM', '5-Stage Pipeline', 'I- & D-Caches', 'Demand Paging & TLB', '6 Schedulers', 'Zero Backend'].map((s, i) => (
             <li key={s} className="flex items-center gap-3">{i > 0 && <span aria-hidden>·</span>}{s}</li>
           ))}
         </ul>
       </section>
 
       {/* ------------------------------------------------------------ live pipeline */}
-      <section className="mx-auto max-w-6xl px-4 sm:px-6" aria-label="Live pipeline">
+      <section className="mx-auto max-w-6xl px-4 sm:px-6" aria-label="Live simulator">
         <LiveDemo />
-        <p className="mt-3 text-xs leading-5 text-fg-3">
-          Live: the simulator core is stepping this loop one clock cycle at a time. Blue fetch, green decode, amber execute,
-          purple memory, teal write-back; pink marks forwarding and red squashed wrong-path work.
-        </p>
       </section>
 
       {/* ------------------------------------------------------------ features */}
@@ -48,26 +44,34 @@ export default function Home() {
           <p className="eyebrow">What it models</p>
           <h2 className="mt-3 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">A machine you can watch, cycle by cycle</h2>
           <p className="mt-3 text-fg-2">
-            Every structure the simulator models has a view: the pipeline registers, the forwarding paths, the branch
-            target buffer, physical frames, the TLB and the page table.
+            Every structure the simulator models has a view: the pipeline registers and forwarding paths, the datapath
+            with each wire's value, the branch target buffer, cache sets, physical frames, the TLB and the processes' schedule.
           </p>
         </div>
         <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle md:grid-cols-2">
-          <Feature n="01" title="5-stage pipeline and hazards" link={[href('docs/pipeline/'), 'How the pipeline works']}
-                   text="Forwarding from EX/MEM and MEM/WB, a one-cycle load-use stall, and a 2-bit branch target buffer whose mispredictions flush IF and ID. Instructions count when they retire, so wrong-path work never reaches the statistics.">
+          <Feature n="01" title="5-stage pipeline and its datapath" link={[href('docs/pipeline/'), 'How the pipeline works']}
+                   text="Forwarding from EX/MEM and MEM/WB, a one-cycle load-use stall, and a 2-bit branch target buffer whose mispredictions flush IF and ID. The datapath view draws it as hardware, with the value on every wire and the control signals of each stage.">
             <MiniPipeline />
           </Feature>
-          <Feature n="02" title="Demand-paged virtual memory" link={[href('docs/virtual-memory/'), 'Paging, TLB and policies']}
+          <Feature n="02" title="Instruction and data caches" link={[href('docs/caches/'), 'Sets, ways and write policies']}
+                   text="Set-associative caches on physical addresses, with LRU or FIFO replacement and write-back or write-through stores. Each access is split into tag, set and offset; misses and write-backs cost memory cycles that show up in the CPI.">
+            <MiniCache />
+          </Feature>
+          <Feature n="03" title="Demand-paged virtual memory" link={[href('docs/virtual-memory/'), 'Paging, TLB and policies']}
                    text="Pages load on first touch into a fixed pool of frames. FIFO, LRU, Clock and Optimal replacement, a TLB tagged by process, dirty write-backs, and fault time that shows up in the CPI.">
             <MiniPaging />
           </Feature>
-          <Feature n="03" title="Native CLI, same results in the browser" link={[href('docs/cli/'), 'CLI reference']}
+          <Feature n="04" title="Processes under six schedulers" link={[href('docs/processes/'), 'Processes and scheduling']}
+                   text="Each program runs as a process that can sleep. Round-robin, first-come first-served, priority, a multi-level feedback queue, and Linux's CFS and EEVDF, with nice values and each process's waiting, response and turnaround time.">
+            <MiniSchedule />
+          </Feature>
+          <Feature n="05" title="One address space, precise traps" link={[href('docs/virtual-memory/#address-space'), 'Address space and protection']}
+                   text="Every process gets the same protected address space. Traps are taken in MEM, so they are precise; a faulting process is killed and the others carry on.">
+            <MemoryMap />
+          </Feature>
+          <Feature n="06" title="Native CLI, same results in the browser" link={[href('docs/cli/'), 'CLI reference']}
                    text="rvasm, rvsim and vmsim build from the same library the web app compiles to WebAssembly. A test runs both and requires identical results.">
             <CliTabs />
-          </Feature>
-          <Feature n="04" title="Processes and precise traps" link={[href('docs/virtual-memory/#processes'), 'Address space and processes']}
-                   text="Every process gets the same protected address space. Traps are taken in MEM, so they are precise; a faulting process is killed and the others carry on, scheduled round-robin, first-come first-served, by priority, by a multi-level feedback queue, or by Linux's CFS or EEVDF.">
-            <MemoryMap />
           </Feature>
         </div>
       </section>
@@ -81,19 +85,21 @@ export default function Home() {
               <h2 className="mt-3 text-2xl font-semibold tracking-tight text-fg">Start from a program that shows something</h2>
             </div>
             <a href={href('examples/')} className="flex items-center gap-1 text-sm text-fg-2 hover:text-fg">
-              All {EXAMPLES.length + 1} examples <ArrowRight className="size-4" aria-hidden />
+              All {EXAMPLES.length + PROCESS_EXAMPLES.length} examples <ArrowRight className="size-4" aria-hidden />
             </a>
           </div>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
-            {['hazards', 'branches', 'paging'].map((id) => {
-              const ex = EXAMPLES.find((e) => e.id === id)!
+            {['hazards', 'cache', 'scheduling'].map((id) => {
+              const px = processExample(id)
+              const ex = px ?? EXAMPLES.find((e) => e.id === id)!
+              const flags = px ? [px.flags] : optionFlags(EXAMPLES.find((e) => e.id === id)!.options).filter((f) => f !== '--predictor 2bit')
               return (
                 <a key={id} href={appLink(id)} className="group flex flex-col rounded-lg border border-line-subtle bg-surface p-5 transition-colors hover:border-line">
                   <h3 className="font-medium text-fg">{ex.title}</h3>
                   <p className="mt-2 flex-1 text-sm leading-6 text-fg-2">{ex.summary}</p>
                   <div className="mt-4 flex flex-wrap gap-1.5">
                     {ex.topics.map((t) => <Tag key={t}>{t}</Tag>)}
-                    {optionFlags(ex.options).filter((f) => f !== '--predictor 2bit').map((f) => <Tag key={f} mono>{f}</Tag>)}
+                    {flags.map((f) => <Tag key={f} mono>{f}</Tag>)}
                   </div>
                   <span className="mt-5 flex items-center gap-1 text-sm text-fg">
                     Open in Simulator <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -122,7 +128,7 @@ export default function Home() {
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle">
             {[
               ['298', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
-              ['92', 'checks that the WebAssembly build matches native rvsim, cycle by cycle'],
+              ['104', 'checks that the WebAssembly build matches native rvsim, cycle by cycle, under every scheduler'],
               ['RV32IM', 'differential fuzzing against a Python model, with 2–5 tiny frames'],
               ['360', 'cache runs replayed access by access through an independent Python model'],
             ].map(([v, l]) => (
@@ -253,6 +259,72 @@ function MiniPaging() {
           ))}
         </ul>
       </div>
+    </div>
+  )
+}
+
+// A 2-way cache: an address split into its fields, and the set it selects.
+function MiniCache() {
+  type Way = { tag: string; lru: boolean; hit?: boolean; dirty?: boolean } | null
+  const sets: Way[][] = [
+    [{ tag: '0x200000', lru: false }, { tag: '0x200006', lru: true }],
+    [{ tag: '0x200004', lru: false, hit: true, dirty: true }, { tag: '0x200002', lru: true }],
+    [{ tag: '0x200000', lru: false }, null],
+    [null, null],
+  ]
+  return (
+    <div className="rounded-lg border border-line-subtle bg-surface p-3">
+      <div className="mb-2 flex items-center justify-between text-2xs text-fg-3"><span>lw 0x10000234</span><span className="num">256 B · 2-way · 32 B blocks</span></div>
+      <div className="num flex overflow-hidden rounded border border-line text-[11px]">
+        <span className="flex flex-1 flex-col border-r border-line px-2 py-1"><span className="text-[10px] text-fg-3">tag</span><span className="text-fg-2">0x200004</span></span>
+        <span className="flex flex-col border-r border-line px-2 py-1"><span className="text-[10px] text-fg-3">set</span><span className="text-tblue">01</span></span>
+        <span className="flex flex-col px-2 py-1"><span className="text-[10px] text-fg-3">offset</span><span className="text-tamber">10100</span></span>
+      </div>
+      <div className="mt-3 grid grid-cols-[auto_1fr_1fr] gap-1 text-2xs">
+        {sets.map((ways, s) => (
+          <div key={s} className="contents">
+            <span className={cn('num pr-1 leading-6', s === 1 ? 'text-tblue' : 'text-fg-3')}>set {s}</span>
+            {ways.map((w, i) => (
+              <span key={i} className={cn('num flex h-6 items-center justify-between rounded border px-1.5',
+                w?.hit ? 'border-tgreen bg-tgreen-bg text-fg' : w ? 'border-line-subtle text-fg-2' : 'border-dashed border-line-subtle text-fg-3')}>
+                {w ? w.tag : 'empty'}
+                <span className="flex gap-1.5">
+                  {w?.dirty && <span className="text-tamber">dirty</span>}
+                  {w?.hit && <span className="text-tgreen">hit</span>}
+                  {w?.lru && !w.hit && <span className="text-fg-3">LRU</span>}
+                </span>
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// The interactive process's waiting time in the scheduling example, from real runs (time slice 100).
+const WAITS: [string, number][] = [['CFS', 56], ['MLFQ', 106], ['EEVDF', 106], ['RR', 442], ['Priority', 442], ['FCFS', 6012]]
+
+function MiniSchedule() {
+  const cap = 500   // FCFS runs off the scale
+  return (
+    <div className="rounded-lg border border-line-subtle bg-surface p-3">
+      <div className="mb-2 flex items-center justify-between text-2xs text-fg-3">
+        <span>Interactive process: cycles spent waiting</span><span className="num">slice 100</span>
+      </div>
+      <ul className="space-y-1.5">
+        {WAITS.map(([name, v]) => (
+          <li key={name} className="grid grid-cols-[64px_1fr_48px] items-center gap-2 text-2xs">
+            <span className="text-fg-2">{name}</span>
+            <span className="relative h-2.5 overflow-hidden rounded-sm bg-elevated">
+              <span className={cn('absolute inset-y-0 left-0 rounded-sm', v > cap ? 'bg-tred' : v < 200 ? 'bg-tgreen' : 'bg-tamber')}
+                    style={{ width: `${Math.min(100, (100 * v) / cap)}%` }} />
+              {v > cap && <span className="absolute inset-y-0 right-1 flex items-center text-[9px] font-semibold text-canvas">off scale</span>}
+            </span>
+            <span className="num text-right text-fg">{v.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
