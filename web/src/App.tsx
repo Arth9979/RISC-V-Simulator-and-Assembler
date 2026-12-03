@@ -63,7 +63,7 @@ interface ProgramFile {
   source: string
   saved: string           // the text last opened or saved: edits since then would be lost by replacing it
   breakpoints: number[]   // editor line numbers
-  nice: number            // -20 .. 19: its priority under the priority and CFS schedulers
+  nice: number            // -20 .. 19: its priority under the priority, CFS and EEVDF schedulers
 }
 interface Workspace { files: ProgramFile[]; active: number }
 

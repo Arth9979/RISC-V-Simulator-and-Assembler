@@ -52,8 +52,8 @@ export function Section({ title, actions, children, className, bodyClassName }:
   { title: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string }) {
   return (
     <section className={cn('flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-line bg-surface', className)}>
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3">
-        <h3 className="text-xs font-medium text-fg-2">{title}</h3>
+      <header className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-3 py-1">
+        <h3 className="shrink-0 text-xs font-medium text-fg-2">{title}</h3>
         {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
       </header>
       <div className={cn('min-h-0 flex-1 overflow-auto scroll-thin', bodyClassName)}>{children}</div>

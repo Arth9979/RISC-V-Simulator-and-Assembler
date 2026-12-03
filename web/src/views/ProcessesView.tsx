@@ -2,7 +2,7 @@
 // timeline of which one had the CPU (rebuilt from the kernel's events), and the scheduling policy.
 import { useEffect, useMemo, useState } from 'react'
 import { Cpu, Plus, Users } from 'lucide-react'
-import { niceWeight, schedulerInfo, SCHEDULERS } from '../sim/schedulers'
+import { MLFQ_BOOST, MLFQ_LEVELS, niceWeight, schedulerInfo, SCHEDULERS } from '../sim/schedulers'
 import type { Options, ProcessState, Scheduler, SimEvent } from '../sim/types'
 import { Button, cn, EmptyState, Kpi, Pill, Section, Segmented, td, th } from '../ui/primitives'
 import { pidTone, TONE } from '../ui/semantics'
@@ -68,12 +68,30 @@ function sleeps(events: SimEvent[], cycles: number): Segment[] {
 
 /** The ready queue in the order the scheduler would pick from it. */
 function pickOrder(queue: number[], procs: Map<number, ProcessState>, scheduler: Scheduler): number[] {
-  const key = (pid: number) => {
+  const key = (pid: number): number[] => {
     const s = procs.get(pid)?.sched
-    return scheduler === 'priority' ? s?.nice ?? 0 : scheduler === 'cfs' ? s?.vruntime ?? 0 : 0
+    if (!s) return [0]
+    switch (scheduler) {
+      case 'priority': return [s.nice]
+      case 'cfs': return [s.vruntime]
+      case 'mlfq': return [s.level ?? 0]
+      case 'eevdf': return (s.lag ?? 0) >= 0 ? [0, s.deadline ?? 0] : [1, s.vruntime]   // eligible ones first
+      default: return [0]
+    }
   }
-  return queue.map((pid, i) => ({ pid, i })).sort((a, b) => key(a.pid) - key(b.pid) || a.i - b.i).map((x) => x.pid)
+  const compare = (a: number[], b: number[]) => a.reduce((r, v, i) => r || v - (b[i] ?? 0), 0)
+  return queue.map((pid, i) => ({ pid, i, k: key(pid) })).sort((a, b) => compare(a.k, b.k) || a.i - b.i).map((x) => x.pid)
 }
+
+/** MLFQ queue changes: moves down (per process) and boosts (everyone). */
+function levelChanges(events: SimEvent[]) {
+  return {
+    down: events.filter((e) => e.kind === 'level' && e.text.startsWith('moved down')),
+    boosts: events.filter((e) => e.kind === 'level' && e.text.startsWith('priority boost')),
+  }
+}
+
+const decimal = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 const fmt = (n: number) => (n < 0 ? '–' : Math.round(n).toLocaleString())
 const average = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
@@ -106,7 +124,10 @@ export function ProcessesView(p: Props) {
   const finished = processes.filter((x) => x.sched.end >= 0)
   const totalWeight = p.programs.reduce((a, f) => a + niceWeight(f.nice), 0)
   const order = pickOrder(p.readyQueue, byPid, options.scheduler)
-  const sliceText = options.scheduler === 'fcfs' ? 'unused: no preemption' : options.scheduler === 'cfs' ? 'shared out by weight' : 'instructions per turn'
+  const sched = options.scheduler
+  const weighted = sched === 'cfs' || sched === 'eevdf'
+  const orderNote = { rr: '', fcfs: '', priority: 'lowest nice first', cfs: 'smallest vruntime first', mlfq: 'highest queue first',
+                      eevdf: 'earliest deadline among the eligible (lag ≥ 0) first' }[sched]
 
   return (
     <div className="flex min-h-0 flex-col gap-2 md:h-full">
@@ -119,7 +140,7 @@ export function ProcessesView(p: Props) {
                : 'cycles ready, not running'} />
         <Kpi label="Context switches" value={p.contextSwitches.toLocaleString()} tone={p.contextSwitches ? 'purple' : undefined}
              sub={p.idleCycles ? `CPU idle ${p.idleCycles.toLocaleString()} cycles` : 'no idle time'} />
-        <Kpi label={options.scheduler === 'cfs' ? 'Target latency' : 'Time slice'} value={options.quantum.toLocaleString()} sub={sliceText} />
+        <Kpi label={info.slice} value={options.quantum.toLocaleString()} sub={info.sliceHint} />
       </div>
 
       <Section title="Processes" className="shrink-0" bodyClassName="overflow-x-auto scroll-thin"
@@ -129,12 +150,15 @@ export function ProcessesView(p: Props) {
           <thead>
             <tr>
               <th className={th}>Process</th>
-              <th className={th} title="-20 (favoured) to 19; used by the priority and CFS schedulers">Nice</th>
+              <th className={th} title="-20 (favoured) to 19; used by the priority, CFS and EEVDF schedulers">Nice</th>
               <th className={th}>State</th>
+              {sched === 'mlfq' && <th className={th} title="Queue 0 is the top. Instructions used of the queue's allotment">Queue</th>}
               <th className={cn(th, 'text-right')}>Instructions</th>
               <th className={cn(th, 'text-right')} title="Cycles in which this process held the CPU, including stalls and switch costs">CPU</th>
-              {options.scheduler === 'cfs' && <th className={cn(th, 'text-right')} title="Its weight over the total: the share CFS aims for while all of them are runnable">Fair share</th>}
-              {options.scheduler === 'cfs' && <th className={cn(th, 'text-right')} title="Instructions run × 1024 / weight. The smallest runs next">vruntime</th>}
+              {weighted && <th className={cn(th, 'text-right')} title="Its weight over the total: the share it gets while all of them are runnable">Fair share</th>}
+              {weighted && <th className={cn(th, 'text-right')} title={sched === 'cfs' ? 'Instructions run × 1024 / weight. The smallest runs next' : 'Instructions run × 1024 / weight'}>vruntime</th>}
+              {sched === 'eevdf' && <th className={cn(th, 'text-right')} title="Average vruntime minus its own: CPU time it is owed (positive) or ahead by. Eligible at 0 or more">Lag</th>}
+              {sched === 'eevdf' && <th className={cn(th, 'text-right')} title="vruntime + request × 1024 / weight. The eligible process with the earliest one runs">Deadline</th>}
               <th className={cn(th, 'text-right')} title="Cycles ready to run but waiting for the CPU">Waiting</th>
               <th className={cn(th, 'text-right')} title="Cycle it first got the CPU (all processes arrive at cycle 0)">Response</th>
               <th className={cn(th, 'text-right')} title="Cycle it exited (all processes arrive at cycle 0)">Turnaround</th>
@@ -160,16 +184,33 @@ export function ProcessesView(p: Props) {
                                muted={!info.usesNice} />
                   </td>
                   <td className={td}>{x ? <StateCell proc={x} /> : <span className="text-fg-3">not started</span>}</td>
+                  {sched === 'mlfq' && (
+                    <td className={td}>
+                      {s && x?.state !== 'terminated' && (
+                        <span className="flex items-center gap-2">
+                          <Pill tone={(s.level ?? 0) === 0 ? 'blue' : (s.level ?? 0) === 1 ? 'purple' : 'slate'}>Q{s.level ?? 0}</Pill>
+                          <span className="num text-fg-3">{(s.used ?? 0).toLocaleString()} / {(options.quantum * 2 ** (s.level ?? 0)).toLocaleString()}</span>
+                        </span>
+                      )}
+                    </td>
+                  )}
                   <td className={cn(td, 'num text-right')}>{x ? x.instructions.toLocaleString() : ''}</td>
                   <td className={cn(td, 'num text-right')}>
                     {s && <>{s.runCycles.toLocaleString()} <span className="text-fg-3">{cycles ? `${((100 * s.runCycles) / cycles).toFixed(0)}%` : ''}</span></>}
                   </td>
-                  {options.scheduler === 'cfs' && (
+                  {weighted && (
                     <td className={cn(td, 'num text-right text-fg-2')} title={`weight ${niceWeight(f.nice)} of ${totalWeight}`}>
                       {((100 * niceWeight(f.nice)) / totalWeight).toFixed(0)}%
                     </td>
                   )}
-                  {options.scheduler === 'cfs' && <td className={cn(td, 'num text-right')}>{s ? s.vruntime.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : ''}</td>}
+                  {weighted && <td className={cn(td, 'num text-right')}>{s ? decimal(s.vruntime) : ''}</td>}
+                  {sched === 'eevdf' && (
+                    <td className={cn(td, 'num text-right', s && x?.state !== 'terminated' && ((s.lag ?? 0) >= 0 ? 'text-tgreen' : 'text-fg-3'))}
+                        title={s && x?.state !== 'terminated' ? ((s.lag ?? 0) >= 0 ? 'eligible' : 'not eligible: it has had more than its share') : undefined}>
+                      {s && x?.state !== 'terminated' ? `${(s.lag ?? 0) > 0 ? '+' : ''}${decimal(s.lag ?? 0)}` : ''}
+                    </td>
+                  )}
+                  {sched === 'eevdf' && <td className={cn(td, 'num text-right')}>{s && x?.state !== 'terminated' ? decimal(s.deadline ?? 0) : ''}</td>}
                   <td className={cn(td, 'num text-right')}>{s ? fmt(s.waitCycles) : ''}</td>
                   <td className={cn(td, 'num text-right')}>{s ? fmt(s.firstRun) : ''}</td>
                   <td className={cn(td, 'num text-right')}>{s ? fmt(s.end) : ''}</td>
@@ -198,8 +239,7 @@ export function ProcessesView(p: Props) {
                 </span>
               ))
               : <span>none (the others are asleep)</span>}
-            {options.scheduler === 'cfs' && order.length > 0 && <span>· smallest vruntime first</span>}
-            {options.scheduler === 'priority' && order.length > 0 && <span>· lowest nice first</span>}
+            {orderNote && order.length > 0 && <span>· {orderNote}</span>}
           </p>
         )}
       </Section>
@@ -234,7 +274,7 @@ function NiceInput({ value, onChange, label, muted }: { value: number; onChange:
   }
   return (
     <input type="number" min={-20} max={19} step={1} value={text} aria-label={label}
-           title={muted ? 'Only the priority and CFS schedulers use nice values' : '-20 (favoured) to 19'}
+           title={muted ? 'Only the priority, CFS and EEVDF schedulers use nice values' : '-20 (favoured) to 19'}
            className={cn('control num h-6 w-14 text-right', muted && 'opacity-50')}
            onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
   )
@@ -270,6 +310,7 @@ function Timeline({ processes, segments, asleep, events, cycles }:
   const lane = new Map(processes.map((p, i) => [p.pid, i]))
   const height = processes.length * LANE
   const idle = segments.filter((s) => s.pid === 0)
+  const { down, boosts } = useMemo(() => levelChanges(events), [events])
   return (
     <div className="flex gap-2">
       <div className="w-28 shrink-0 pt-px sm:w-36" aria-hidden>
@@ -313,6 +354,17 @@ function Timeline({ processes, segments, asleep, events, cycles }:
                   className={cn('absolute -ml-px w-0.5 rounded-full', e.kind === 'exit' ? 'bg-tgreen' : 'bg-tred')}
                   style={{ left: `${Math.min(x(e.cycle), 100)}%`, top: (lane.get(e.pid) ?? 0) * LANE + 1, height: LANE - 2 }} />
           ))}
+          {boosts.map((e, i) => (
+            <span key={`b${i}`} title={`Priority boost at cycle ${e.cycle.toLocaleString()}: every process back to queue 0`}
+                  className="absolute top-0 -ml-px h-full border-l border-dashed"
+                  style={{ left: `${Math.min(x(e.cycle), 100)}%`, borderColor: 'var(--tone-amber)' }} />
+          ))}
+          {down.map((e, i) => (
+            <span key={`d${i}`} title={`P${e.pid} at cycle ${e.cycle.toLocaleString()}: ${e.text}`}
+                  className="absolute h-1.5 w-2 -translate-x-1/2"
+                  style={{ left: `${Math.min(x(e.cycle), 100)}%`, top: (lane.get(e.pid) ?? 0) * LANE + LANE - 6,
+                           background: 'var(--tone-amber)', clipPath: 'polygon(0 0, 100% 0, 50% 100%)' }} />
+          ))}
         </div>
         <div className="relative mt-1 h-4">
           {ticks(cycles).map((t) => (
@@ -327,6 +379,12 @@ function Timeline({ processes, segments, asleep, events, cycles }:
           {idle.length > 0 && <span className="flex items-center gap-1.5"><span className="h-3 w-4 rounded-sm bg-line-subtle" />CPU idle</span>}
           <span className="flex items-center gap-1.5"><span className="h-3 w-0.5 rounded-full bg-tgreen" />exit</span>
           <span className="flex items-center gap-1.5"><span className="h-3 w-0.5 rounded-full bg-tred" />killed</span>
+          {down.length > 0 && (
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-2" style={{ background: 'var(--tone-amber)', clipPath: 'polygon(0 0, 100% 0, 50% 100%)' }} />moved down a queue
+            </span>
+          )}
+          {boosts.length > 0 && <span className="flex items-center gap-1.5"><span className="h-3 border-l border-dashed" style={{ borderColor: 'var(--tone-amber)' }} />priority boost</span>}
           <span>hover a bar for its cycles</span>
         </div>
       </div>
@@ -360,6 +418,27 @@ function Explain({ options }: Props) {
       ({quantum.toLocaleString()} instructions), for a slice in proportion to its weight but at
       least {Math.max(1, Math.floor(quantum / 8)).toLocaleString()}. A process that wakes from a sleep is placed at most half
       a latency behind the others: it gets the CPU quickly but cannot take it over.
+    </>,
+    mlfq: <>
+      <span className="text-fg">Multi-level feedback queue</span> (the rules from Operating Systems: Three Easy Pieces). There
+      are {MLFQ_LEVELS} round-robin queues; queue 0 is served first, and a process that becomes ready in a higher queue
+      preempts a lower one at once. Every process starts in queue 0. Once it has used its queue's allotment
+      ({quantum.toLocaleString()} instructions in queue 0, {(quantum * 2).toLocaleString()} in queue 1,
+      {' '}{(quantum * 4).toLocaleString()} in queue 2) it moves down one. The allotment keeps counting across sleeps, so
+      a program cannot stay on top by sleeping just before it runs out; short bursts between sleeps keep an interactive
+      process in queue 0 for a long time. Nobody knows in advance how long a process will run; the queues work it out from
+      what it has done. Every {(quantum * MLFQ_BOOST).toLocaleString()} instructions, every process goes back to queue 0
+      (the priority boost), so CPU-bound ones cannot starve. Nice values are not used.
+    </>,
+    eevdf: <>
+      <span className="text-fg">Earliest Eligible Virtual Deadline First</span> (Linux 6.6 onward, replacing CFS). Virtual
+      runtime grows as under CFS. A process's lag is the weighted average vruntime minus its own: positive when it has had
+      less than its fair share. Only processes with lag ≥ 0 are eligible. Each asks for {quantum.toLocaleString()} instructions
+      at a time, which gives it a virtual deadline of vruntime + {quantum.toLocaleString()} × 1024 / weight. The eligible
+      process with the earliest deadline runs, and the choice is made again when the running one reaches its deadline or
+      another wakes up. Weight still sets the share of the CPU, but a lower nice value also means an earlier deadline, so
+      a favoured process gets the CPU sooner, not only for longer. A sleeper keeps its lag: it neither loses its place nor
+      builds up credit by sleeping.
     </>,
   }[scheduler]
   return (

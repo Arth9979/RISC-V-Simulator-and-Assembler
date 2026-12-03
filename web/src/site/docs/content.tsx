@@ -436,14 +436,31 @@ pid 2 (summer.asm): exit, exit code 0, 1007 instructions
         [<C>fcfs</C>, 'First-come, first-served', 'the front of the ready queue', 'never: a process runs until it exits or sleeps'],
         [<C>priority</C>, 'Priority', 'the lowest nice value', <>at once when a better process is ready; equal ones share round-robin; worse ones can starve</>],
         [<C>cfs</C>, 'Completely Fair Scheduler', 'the smallest virtual runtime', <>when the running process has used its share of the target latency, or a waking process is well behind</>],
+        [<C>mlfq</C>, 'Multi-level feedback queue', 'the front of the highest non-empty queue', <>when a process in a higher queue is ready; within a queue after its slice</>],
+        [<C>eevdf</C>, 'Earliest Eligible Virtual Deadline First', 'the earliest virtual deadline among processes owed CPU time', <>when the running process reaches its deadline, or a waking one would be picked</>],
       ]} />
       <p>
-        <C>--nice PID:N</C> sets a process's nice value, from -20 (favoured) to 19, for the priority and CFS policies. CFS is
+        <C>--nice PID:N</C> sets a process's nice value, from -20 (favoured) to 19, for the priority, CFS and EEVDF policies. CFS is
         the scheduler Linux used from 2.6.23 to 6.5: a process's virtual runtime grows by 1024 / weight per instruction,
         where the weight comes from Linux's table (nice 0 is 1024, each step about 1.25×), so CPU time is shared in
         proportion to weight. <C>--quantum</C> becomes the target latency: every runnable process should run once per
         latency, for a slice in proportion to its weight but at least an eighth of the latency. A process that wakes from
         a sleep is placed at most half a latency behind the others, so it gets the CPU soon without taking it over.
+      </p>
+      <p>
+        The multi-level feedback queue follows the rules in <em>Operating Systems: Three Easy Pieces</em>: three round-robin
+        queues, with slices of <C>--quantum</C>, twice and four times that. Every process starts in the top queue and moves
+        down one once it has used its queue's allotment. The allotment keeps counting across sleeps, so sleeping just
+        before it runs out does not help. Every 20 quanta of instructions, a priority boost puts every process back on
+        top, so CPU-bound ones cannot starve. Nice values are not used.
+      </p>
+      <p>
+        EEVDF replaced CFS in Linux 6.6. Virtual runtime grows as before. A process's lag is the weighted average
+        vruntime minus its own, and only processes with lag of zero or more are eligible. Each asks for <C>--quantum</C>
+        instructions, giving a virtual deadline of vruntime + quantum × 1024 / weight; the eligible process with the
+        earliest deadline runs. A lower nice value gives both a larger share and earlier deadlines. A process keeps its lag
+        while asleep, so sleeping neither loses its place nor builds up credit. The JSON output adds <C>level</C> for MLFQ
+        and <C>lag</C> and <C>deadline</C> for EEVDF.
       </p>
       <p>
         Processes become interesting to schedule once they sleep. <C>ecall</C> 32 sleeps for <C>a0</C> cycles (0 yields);
@@ -459,16 +476,18 @@ pid 2 (interactive.asm): exit, exit code 0, 71 instructions
   nice 0: ran 138 cycles, waited 56, slept 2100; first ran at cycle 55, finished at 2294
   output: 1 ...`} />
       <p>
-        The interactive process waits 56 cycles in total under <C>cfs</C>, 442 under <C>rr</C> and 6,012 under <C>fcfs</C>.
+        The interactive process waits 56 cycles in total under <C>cfs</C>, 106 under <C>mlfq</C> and <C>eevdf</C> (both make it
+        wait for the cruncher's first slice, then let it in at once on every wake-up), 442 under <C>rr</C> and 6,012
+        under <C>fcfs</C>.
         Every process arrives at cycle 0: <em>waited</em> counts cycles it was ready while another one ran, <em>first ran</em> is
         its response time and <em>finished</em> its turnaround time. The <C>--json</C> output has the same figures under
         each process's <C>sched</C>, plus its virtual runtime, and a <C>readyQueue</C>.
       </p>
       <p>
-        On the web app's Processes page, the RR / FCFS / Priority / CFS switch and the nice column change the policy; after a
+        On the web app's Processes page, the scheduler switch and the nice column change the policy; after a
         finished run they run the programs again at once, so policies can be compared with one click. The page shows each
-        process's waiting, response and turnaround time, for CFS its virtual runtime and fair share, which process runs
-        next, and when each one slept and when the CPU idled.
+        process's waiting, response and turnaround time, for CFS and EEVDF the virtual runtime and fair share (with lag and deadline for EEVDF), for MLFQ the queue,
+        which process runs next, and when each one slept and when the CPU idled.
       </p>
       <Try example="scheduling">Try Interactive vs CPU-bound</Try>
 
@@ -546,9 +565,9 @@ function Cli() {
       ]} />
       <H3 id="rvsim-processes">Processes</H3>
       <Table head={['Option', 'Default', 'Meaning']} rows={[
-        [<C>--sched P</C>, <C>rr</C>, <><C>rr</C>, <C>fcfs</C>, <C>priority</C> or <C>cfs</C>. See <a href={href('docs/virtual-memory/') + '#scheduling'}>Scheduling</a>.</>],
+        [<C>--sched P</C>, <C>rr</C>, <><C>rr</C>, <C>fcfs</C>, <C>priority</C>, <C>cfs</C>, <C>mlfq</C> or <C>eevdf</C>. See <a href={href('docs/virtual-memory/') + '#scheduling'}>Scheduling</a>.</>],
         [<C>--quantum N</C>, '100', 'Retired instructions per time slice; the target latency for cfs.'],
-        [<C>--nice PID:N</C>, '0', 'Nice value of a process, -20 to 19, for priority and cfs. Repeatable.'],
+        [<C>--nice PID:N</C>, '0', 'Nice value of a process, -20 to 19, for priority, cfs and eevdf. Repeatable.'],
       ]} />
       <H3 id="rvsim-memory">Memory</H3>
       <Table head={['Option', 'Default', 'Meaning']} rows={[
