@@ -290,6 +290,10 @@ MULTI_MODES = {
     "mp-single-lru-q4": ["--vm", "--single-cycle", "--frames", "4", "--page-size", "64", "--policy", "lru", "--quantum", "4"],
     "mp-ideal-q7": ["--quantum", "7"],
     "mp-cache-q9": ["--vm", "--frames", "4", "--page-size", "64", "--quantum", "9", "--cache", "64:8:2"],
+    "mp-fcfs": ["--vm", "--frames", "4", "--page-size", "64", "--sched", "fcfs"],
+    "mp-priority-q6": ["--vm", "--frames", "3", "--page-size", "64", "--sched", "priority", "--quantum", "6", "--nice", "2:-3"],
+    "mp-cfs-q20": ["--vm", "--frames", "4", "--page-size", "64", "--sched", "cfs", "--quantum", "20", "--nice", "1:5", "--nice", "3:-7"],
+    "mp-single-cfs-q8": ["--single-cycle", "--sched", "cfs", "--quantum", "8", "--nice", "2:2"],
 }
 
 

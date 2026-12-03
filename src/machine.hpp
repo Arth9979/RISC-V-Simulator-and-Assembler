@@ -1,5 +1,5 @@
 // The simulated computer: a CPU (5-stage pipeline or single-cycle), its memory system and a small
-// kernel (traps, system calls, round-robin scheduling of several processes).
+// kernel (traps, system calls, scheduling of several processes).
 //
 // Memory model. Every process has the same address space in every mode: code at 0x0 (read/execute),
 // data at 0x10000000 (read/write), a heap after the data (grown with sbrk), and a stack below
@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <set>
 #include <string>
@@ -32,6 +33,20 @@ namespace rv {
 enum class CpuModel { Pipelined, SingleCycle };
 enum class PredictorKind { Static, OneBit, TwoBit };   // Static: always predict not taken
 
+// How the kernel picks the next process. Time slices are counted in retired instructions (vm.quantum),
+// so a schedule does not depend on pipeline timing unless a process sleeps.
+//   RoundRobin: a FIFO ready queue; the running process goes to the back after `quantum` instructions.
+//   Fcfs:       the same queue, no preemption: a process keeps the CPU until it exits or sleeps.
+//   Priority:   the ready process with the lowest nice value runs; it preempts a worse one at once,
+//               equal ones share the CPU round-robin, and worse ones wait (they can starve).
+//   Cfs:        Linux's Completely Fair Scheduler (2.6.23 - 6.5): the process with the smallest virtual
+//               runtime (instructions run, scaled by 1024 / weight; nice 0 = weight 1024, each nice step
+//               about 1.25x) runs. `quantum` is the target latency, shared out by weight.
+enum class SchedPolicy { RoundRobin, Fcfs, Priority, Cfs };
+const char *schedPolicyName(SchedPolicy p);                  // "rr", "fcfs", "priority", "cfs"
+bool parseSchedPolicy(const std::string &s, SchedPolicy &out);
+uint32_t niceWeight(int nice);                                // Linux's sched_prio_to_weight, nice -20 .. 19
+
 struct MachineConfig {
     CacheConfig icache, dcache;        // off unless enabled
     uint32_t memoryCycles = 20;        // main-memory latency: a cache miss, a dirty write-back, a write-through store
@@ -42,6 +57,8 @@ struct MachineConfig {
     bool virtualMemory = false;
     vmm::Config vm;                    // paging parameters (virtualMemory), stack / heap sizes (always)
     uint64_t maxCycles = 10000000;
+    SchedPolicy sched = SchedPolicy::RoundRobin;
+    std::vector<int> nice;             // per process (index pid - 1), -20 .. 19; missing ones are 0
     std::vector<vmm::RefEntry> optReferences;   // future reference string for the Optimal policy;
     bool haveOptReferences = false;             // recorded by a pre-run when not given
 };
@@ -64,6 +81,7 @@ struct Stats {
     uint64_t cacheStallCycles = 0;      // pipeline frozen by cache misses, write-backs and write-through stores
     uint64_t traps = 0;
     uint64_t contextSwitches = 0;
+    uint64_t idleCycles = 0;            // no process ready: every live one was asleep
     double cpi() const { return instructions ? double(cycles) / double(instructions) : 0.0; }
 };
 
@@ -98,7 +116,7 @@ struct Forward {
     uint32_t value;
 };
 
-enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint };
+enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint, Sleep, Wake, Idle };
 const char *eventKindName(EventKind k);
 
 // A kernel event, for the event log.
@@ -177,6 +195,20 @@ struct Breakpoint {
 };
 const char *statusName(Status s);
 
+// Scheduling state and timing of one process. Times are cycles since the start.
+struct SchedInfo {
+    int nice = 0;
+    uint32_t weight = 1024;
+    uint64_t vruntime = 0;             // CFS virtual runtime, in units of 2^-22 nice-0 instructions
+    uint64_t wakeAt = 0;               // while sleeping
+    uint64_t sleepStart = 0;
+    uint64_t runCycles = 0;            // cycles it had the CPU (including switch costs and stalls)
+    uint64_t sleepCycles = 0;          // cycles asleep
+    int64_t firstRun = -1;             // when it first got the CPU (response time)
+    int64_t end = -1;                  // when it exited (turnaround time)
+    double virtualRuntime() const { return static_cast<double>(vruntime) / 4194304.0; }
+};
+
 class Machine {
 public:
     explicit Machine(const MachineConfig &cfg);
@@ -212,6 +244,10 @@ public:
     uint8_t readByte(int pid, uint32_t addr) const; // no side effects; works after the process exited
     uint32_t readWord(int pid, uint32_t addr) const;
     const Program &program(int pid) const;
+    const SchedInfo &sched(int pid) const { return sched_.at(static_cast<size_t>(pid - 1)); }
+    // Cycles a process has spent ready but not running: its age minus running and sleeping time.
+    uint64_t waitCycles(int pid) const;
+    const std::deque<int> &readyQueue() const { return ready_; }
     const vmm::VMM &vm() const { return *vm_; }
     const BranchPredictor &predictor() const { return bp_; }
     const Cache *icache() const { return icache_.get(); }
@@ -251,6 +287,23 @@ private:
     void retire(const Slot &s);
     void writeReg(unsigned rd, uint32_t v) { if (rd) x_[rd] = v; }
 
+    // ---- scheduler
+    std::vector<SchedInfo> sched_;     // index pid - 1
+    std::deque<int> ready_;            // ready processes in arrival order (the running one is not in it)
+    int sleeping_ = 0;
+    bool wokeUp_ = false;              // a process woke since the last preemption check
+    uint64_t pendingIdle_ = 0;         // cycles the CPU idled during this step
+    uint64_t cfsMinVruntime_ = 0;
+    std::vector<int> ended_;           // processes that exited during this step
+    uint64_t clock() const { return stats_.cycles + pendingIdle_; }
+    SchedInfo &si(int pid) { return sched_[static_cast<size_t>(pid - 1)]; }
+    uint64_t sliceLength() const;      // instructions the running process may run before a preemption check
+    size_t bestReady() const;          // index in ready_ of the process the policy would run next
+    int preemptTarget();               // at an instruction boundary: the process to switch to, or -1
+    void schedule();                   // the running process cannot continue: run another (or idle, or finish)
+    void wakeSleepers();
+    void sleep(uint32_t cycles);
+
     // ---- kernel
     void takeTrap(const Slot &s, Trap t, uint32_t addr);   // the CPU has already squashed younger work
     void kill(const std::string &reason, int code, uint32_t atPc, bool hasAddr = false, uint32_t addr = 0);
@@ -258,9 +311,9 @@ private:
     void switchTo(int pid);
     void saveContext(uint32_t resumePc);
     void loadContext(int pid);
-    bool preemptDue() const;
     void event(EventKind kind, const std::string &text);
     void event(EventKind kind, const std::string &text, uint32_t addr);
+    void eventAs(int pid, EventKind kind, const std::string &text);
 
     // ---- CPU models
     void cyclePipelined();

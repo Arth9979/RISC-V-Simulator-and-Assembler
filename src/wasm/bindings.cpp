@@ -10,6 +10,7 @@
 //   sim.events(start, max)                  -> {total, events: [...]}
 //   sim.setBreakpoints(UIntList of pcs)     pause when one of them is fetched, in any process; kept across load()
 //   sim.setProcessBreakpoints(pids, pcs)    the same, each address only in its process (pid 0: any)
+//   sim.setNice(IntList)                    nice value of each process (index pid - 1), used by the next load()
 //   sim.predictor(), sim.vm(), sim.listing(pid)
 //
 // Every method returns a JSON string; the caller parses it. Options are a plain object whose fields
@@ -44,6 +45,7 @@ struct Options {
     bool tlbFlush = false;
     unsigned faultCycles = 200, writebackCycles = 100, walkCycles = 10, switchCycles = 50;
     unsigned quantum = 100;
+    std::string scheduler = "rr";         // "rr" | "fcfs" | "priority" | "cfs"
     unsigned stackBytes = 8192;
     unsigned heapMaxBytes = 262144;
     double maxCycles = 10000000;
@@ -94,6 +96,7 @@ public:
         }
         MachineConfig cfg;
         std::string err;
+        cfg.nice = nice_;
         if (ok && !configure(o, cfg, err)) { ok = false; j.beginObject().field("file", "").field("line", 0).field("message", err).endObject(); }
         if (ok) {
             std::unique_ptr<Machine> m(new Machine(cfg));
@@ -154,6 +157,8 @@ public:
         if (machine_) machine_->setBreakpoints(breakpoints_);
     }
 
+    void setNice(const std::vector<int> &nice) { nice_ = nice; }
+
     std::string predictor() const { return machine_ ? predictorJson(*machine_) : "null"; }
     std::string vm() const { return machine_ ? vmDetailJson(*machine_) : "null"; }
     std::string cache() const { return machine_ ? cacheDetailJson(*machine_) : "null"; }
@@ -162,6 +167,7 @@ public:
 private:
     std::unique_ptr<Machine> machine_;
     std::vector<Breakpoint> breakpoints_;
+    std::vector<int> nice_;
 
     std::string advance(uint64_t n) {
         if (!machine_) return errorJson("no program loaded");
@@ -205,6 +211,7 @@ private:
         c.vm.tlbMissCycles = o.walkCycles;
         c.vm.switchCycles = o.switchCycles;
         c.vm.quantum = o.quantum;
+        if (!parseSchedPolicy(o.scheduler, c.sched)) { err = "unknown scheduler '" + o.scheduler + "'"; return false; }
         c.vm.stackBytes = o.stackBytes;
         c.vm.heapMaxBytes = o.heapMaxBytes;
         c.maxCycles = o.maxCycles < 1 ? 1 : static_cast<uint64_t>(o.maxCycles);
@@ -233,6 +240,7 @@ EMSCRIPTEN_BINDINGS(rvsim) {
     using namespace emscripten;
     register_vector<std::string>("StringList");
     register_vector<unsigned>("UIntList");
+    register_vector<int>("IntList");
     value_object<Options>("Options")
         .field("model", &Options::model)
         .field("forwarding", &Options::forwarding)
@@ -250,6 +258,7 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .field("walkCycles", &Options::walkCycles)
         .field("switchCycles", &Options::switchCycles)
         .field("quantum", &Options::quantum)
+        .field("scheduler", &Options::scheduler)
         .field("stackBytes", &Options::stackBytes)
         .field("heapMaxBytes", &Options::heapMaxBytes)
         .field("maxCycles", &Options::maxCycles)
@@ -275,6 +284,7 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .function("events", &Simulator::events)
         .function("setBreakpoints", &Simulator::setBreakpoints)
         .function("setProcessBreakpoints", &Simulator::setProcessBreakpoints)
+        .function("setNice", &Simulator::setNice)
         .function("predictor", &Simulator::predictor)
         .function("vm", &Simulator::vm)
         .function("cache", &Simulator::cache)

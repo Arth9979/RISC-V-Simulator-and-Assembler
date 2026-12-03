@@ -22,6 +22,7 @@ public:
     Json &value(uint64_t v) { sep(); os_ << v; return *this; }
     Json &value(uint32_t v) { return value(static_cast<uint64_t>(v)); }
     Json &value(int v) { sep(); os_ << v; return *this; }
+    Json &value(int64_t v) { sep(); os_ << v; return *this; }
     Json &value(double v) { sep(); char b[32]; std::snprintf(b, sizeof b, "%.4f", v); os_ << b; return *this; }
     Json &raw(const std::string &json) { sep(); os_ << json; return *this; }   // an already-encoded value
     template <class T> Json &field(const char *k, const T &v) { key(k); return value(v); }

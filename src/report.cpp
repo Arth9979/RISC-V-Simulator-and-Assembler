@@ -19,6 +19,7 @@ const char *procState(const vmm::Process &p) {
         case vmm::PROC_READY: return "ready";
         case vmm::PROC_RUNNING: return "running";
         case vmm::PROC_TERMINATED: return "terminated";
+        case vmm::PROC_SLEEPING: return "sleeping";
     }
     return "?";
 }
@@ -40,6 +41,7 @@ void writeStats(Json &j, const Stats &s) {
         .field("forwardExMem", s.forwardExMem).field("forwardMemWbEx", s.forwardMemWbEx).field("forwardMemWbMem", s.forwardMemWbMem)
         .field("mispredictions", s.mispredictions).field("controlStallCycles", s.controlStallCycles)
         .field("vmStallCycles", s.vmStallCycles).field("cacheStallCycles", s.cacheStallCycles).field("traps", s.traps).field("contextSwitches", s.contextSwitches)
+        .field("idleCycles", s.idleCycles)
         .endObject();
 }
 
@@ -160,7 +162,8 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
         .field("forwarding", c.forwarding)
         .field("predictor", c.predictor == PredictorKind::Static ? "static" : c.predictor == PredictorKind::OneBit ? "1bit" : "2bit")
         .field("btbEntries", c.btbEntries)
-        .field("virtualMemory", c.virtualMemory);
+        .field("virtualMemory", c.virtualMemory)
+        .field("scheduler", schedPolicyName(c.sched)).field("quantum", c.vm.quantum);
     const std::pair<const char *, const CacheConfig *> configs[] = {{"icache", &c.icache}, {"dcache", &c.dcache}};
     for (const auto &cc : configs)
         if (cc.second->enabled) { j.key(cc.first).beginObject(); writeCacheConfig(j, *cc.second); j.endObject(); }
@@ -168,8 +171,7 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     if (c.virtualMemory) {
         const vmm::Config &v = m.vm().config();
         j.field("pageSize", v.pageSize).field("frames", v.numFrames).field("tlbEntries", v.tlbEntries)
-            .field("policy", vmm::policyName(v.policy)).field("tlbPolicy", vmm::tlbPolicyName(v.tlbPolicy))
-            .field("quantum", v.quantum);
+            .field("policy", vmm::policyName(v.policy)).field("tlbPolicy", vmm::tlbPolicyName(v.tlbPolicy));
     }
     j.endObject();
     writeStats(j, m.stats());
@@ -180,6 +182,12 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
         j.beginObject().field("pid", pid).field("name", p.name).field("state", procState(p));
         if (p.state == vmm::PROC_TERMINATED) j.field("reason", p.termReason).field("exitCode", p.exitCode);
         j.field("pc", m.pcOf(pid)).field("instructions", p.stats.instructions).field("console", p.console);
+        const SchedInfo &si = m.sched(pid);
+        j.key("sched").beginObject().field("nice", si.nice).field("weight", si.weight).field("vruntime", si.virtualRuntime())
+            .field("runCycles", si.runCycles).field("waitCycles", m.waitCycles(pid)).field("sleepCycles", si.sleepCycles)
+            .field("firstRun", si.firstRun).field("end", si.end);
+        if (p.state == vmm::PROC_SLEEPING) j.field("wakeAt", si.wakeAt);
+        j.endObject();
         j.key("registers").beginArray();
         for (unsigned r = 0; r < 32; r++) j.value(m.reg(pid, r));
         j.endArray();
@@ -372,6 +380,13 @@ std::string summaryText(const Machine &m) {
         if (p.state == vmm::PROC_TERMINATED) os << p.termReason << ", exit code " << p.exitCode;
         else os << procState(p);
         os << ", " << p.stats.instructions << " instructions\n";
+        if (m.pids().size() > 1 || s.idleCycles) {
+            const SchedInfo &si = m.sched(pid);
+            os << "  nice " << si.nice << ": ran " << si.runCycles << " cycles, waited " << m.waitCycles(pid) << ", slept " << si.sleepCycles;
+            if (si.firstRun >= 0) os << "; first ran at cycle " << si.firstRun;
+            if (si.end >= 0) os << ", finished at " << si.end;
+            os << "\n";
+        }
         if (!p.console.empty()) os << "  output: " << p.console << (p.console.back() == '\n' ? "" : "\n");
         for (unsigned r = 0; r < 32; r++) {
             uint32_t v = m.reg(pid, r);

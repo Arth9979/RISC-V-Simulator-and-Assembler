@@ -23,7 +23,7 @@ const Module = await createRvsim();
 const defaults = {
   model: "pipelined", forwarding: true, predictor: "2bit", btbEntries: 16, virtualMemory: false,
   pageSize: 256, frames: 16, tlbEntries: 4, policy: "lru", tlbPolicy: "lru", tlbFlush: false,
-  faultCycles: 200, writebackCycles: 100, walkCycles: 10, switchCycles: 50, quantum: 100,
+  faultCycles: 200, writebackCycles: 100, walkCycles: 10, switchCycles: 50, quantum: 100, scheduler: "rr",
   stackBytes: 8192, heapMaxBytes: 262144, maxCycles: 10000000,
   icache: false, dcache: false, icacheSize: 1024, icacheBlock: 16, icacheWays: 2, dcacheSize: 1024, dcacheBlock: 16, dcacheWays: 2,
   cachePolicy: "lru", writePolicy: "write-back", memoryCycles: 20,
@@ -46,9 +46,13 @@ function list(values) {
   return l;
 }
 
-function wasmRun(sources, options, stepwise) {
+function wasmRun(sources, options, stepwise, nice = []) {
   const sim = new Module.Simulator();
   try {
+    const n = new Module.IntList();
+    for (const v of nice) n.push_back(v);
+    sim.setNice(n);
+    n.delete();
     const loaded = JSON.parse(sim.load(list(sources), list(sources.map((_, i) => "p" + (i + 1))), { ...defaults, ...options }));
     if (!loaded.ok) throw new Error("load failed: " + JSON.stringify(loaded.errors));
     let status = "running";
@@ -74,6 +78,7 @@ function compare(a, b) {
     if (JSON.stringify(q.registers) !== JSON.stringify(p.registers)) errors.push(`pid ${p.pid} registers differ`);
     if (JSON.stringify(q.memory) !== JSON.stringify(p.memory)) errors.push(`pid ${p.pid} memory differs`);
     if (q.reason !== p.reason || q.exitCode !== p.exitCode || q.console !== p.console) errors.push(`pid ${p.pid} exit/console differ`);
+    if (JSON.stringify(q.sched) !== JSON.stringify(p.sched)) errors.push(`pid ${p.pid} scheduling ${JSON.stringify(q.sched)} vs ${JSON.stringify(p.sched)}`);
   });
   return errors;
 }
@@ -96,6 +101,20 @@ try {
       report(`${name} [${mode}]`, compare(wasmRun(sources, options, false), native));
     }
     report(`${name} [stepwise]`, compare(wasmRun(sources, {}, true), nativeRun(paths, [], scratch)));
+  }
+
+  // Schedulers: an interactive (sleeping) process next to a CPU-bound one, with nice values
+  {
+    const paths = ["cruncher", "interactive", "counter"].map((p) => join(root, "examples", "processes", p + ".asm"));
+    const sources = paths.map((p) => readFileSync(p, "utf8"));
+    for (const scheduler of ["rr", "fcfs", "priority", "cfs"]) {
+      for (const [options, flags] of [[{}, []], [{ model: "single-cycle", quantum: 30 }, ["--single-cycle", "--quantum", "30"]]]) {
+        const native = nativeRun(paths, [...flags, "--sched", scheduler, "--nice", "1:4", "--nice", "3:-2"], scratch);
+        const errors = compare(wasmRun(sources, { ...options, scheduler }, false, [4, 0, -2]), native);
+        if (native.config.scheduler !== scheduler) errors.push(`config.scheduler ${native.config.scheduler}`);
+        report(`scheduler ${scheduler}${flags.length ? " single-cycle" : ""}`, errors);
+      }
+    }
   }
 
   const sim = new Module.Simulator();
