@@ -107,7 +107,7 @@ try {
   {
     const paths = ["cruncher", "interactive", "counter"].map((p) => join(root, "examples", "processes", p + ".asm"));
     const sources = paths.map((p) => readFileSync(p, "utf8"));
-    for (const scheduler of ["rr", "fcfs", "priority", "cfs"]) {
+    for (const scheduler of ["rr", "fcfs", "priority", "cfs", "mlfq", "eevdf"]) {
       for (const [options, flags] of [[{}, []], [{ model: "single-cycle", quantum: 30 }, ["--single-cycle", "--quantum", "30"]]]) {
         const native = nativeRun(paths, [...flags, "--sched", scheduler, "--nice", "1:4", "--nice", "3:-2"], scratch);
         const errors = compare(wasmRun(sources, { ...options, scheduler }, false, [4, 0, -2]), native);

@@ -294,6 +294,9 @@ MULTI_MODES = {
     "mp-priority-q6": ["--vm", "--frames", "3", "--page-size", "64", "--sched", "priority", "--quantum", "6", "--nice", "2:-3"],
     "mp-cfs-q20": ["--vm", "--frames", "4", "--page-size", "64", "--sched", "cfs", "--quantum", "20", "--nice", "1:5", "--nice", "3:-7"],
     "mp-single-cfs-q8": ["--single-cycle", "--sched", "cfs", "--quantum", "8", "--nice", "2:2"],
+    "mp-mlfq-q4": ["--vm", "--frames", "4", "--page-size", "64", "--sched", "mlfq", "--quantum", "4"],
+    "mp-eevdf-q10": ["--vm", "--frames", "3", "--page-size", "64", "--sched", "eevdf", "--quantum", "10", "--nice", "1:-4", "--nice", "2:6"],
+    "mp-single-eevdf-q3": ["--single-cycle", "--sched", "eevdf", "--quantum", "3"],
 }
 
 

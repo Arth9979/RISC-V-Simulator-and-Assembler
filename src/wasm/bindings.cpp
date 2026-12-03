@@ -45,7 +45,7 @@ struct Options {
     bool tlbFlush = false;
     unsigned faultCycles = 200, writebackCycles = 100, walkCycles = 10, switchCycles = 50;
     unsigned quantum = 100;
-    std::string scheduler = "rr";         // "rr" | "fcfs" | "priority" | "cfs"
+    std::string scheduler = "rr";         // "rr" | "fcfs" | "priority" | "cfs" | "mlfq" | "eevdf"
     unsigned stackBytes = 8192;
     unsigned heapMaxBytes = 262144;
     double maxCycles = 10000000;

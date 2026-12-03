@@ -31,12 +31,15 @@ const char *schedPolicyName(SchedPolicy p) {
         case SchedPolicy::Fcfs: return "fcfs";
         case SchedPolicy::Priority: return "priority";
         case SchedPolicy::Cfs: return "cfs";
+        case SchedPolicy::Mlfq: return "mlfq";
+        case SchedPolicy::Eevdf: return "eevdf";
     }
     return "?";
 }
 
 bool parseSchedPolicy(const std::string &s, SchedPolicy &out) {
-    for (SchedPolicy p : {SchedPolicy::RoundRobin, SchedPolicy::Fcfs, SchedPolicy::Priority, SchedPolicy::Cfs})
+    for (SchedPolicy p : {SchedPolicy::RoundRobin, SchedPolicy::Fcfs, SchedPolicy::Priority, SchedPolicy::Cfs,
+                          SchedPolicy::Mlfq, SchedPolicy::Eevdf})
         if (s == schedPolicyName(p)) { out = p; return true; }
     if (s == "round-robin") { out = SchedPolicy::RoundRobin; return true; }
     return false;
@@ -73,6 +76,7 @@ const char *eventKindName(EventKind k) {
         case EventKind::Sleep: return "sleep";
         case EventKind::Wake: return "wake";
         case EventKind::Idle: return "idle";
+        case EventKind::Level: return "level";
     }
     return "?";
 }
@@ -213,10 +217,15 @@ bool Machine::load(const std::vector<Program> &programs, std::string &err) {
     wokeUp_ = false;
     pendingIdle_ = 0;
     cfsMinVruntime_ = 0;
+    sinceBoost_ = 0;
+    lastAvgVruntime_ = 0;
+    for (SchedInfo &s : sched_) s.deadline = eevdfRequest(s);
     std::vector<int> ids = vm_->pids();
     size_t first = 0;
-    for (size_t i = 1; i < ids.size(); i++)   // priority and CFS start with the best process; the queues with pid 1
+    for (size_t i = 1; i < ids.size(); i++) {  // priority and EEVDF start with the best process; the rest with pid 1
         if (cfg_.sched == SchedPolicy::Priority && sched_[i].nice < sched_[first].nice) first = i;
+        if (cfg_.sched == SchedPolicy::Eevdf && sched_[i].deadline < sched_[first].deadline) first = i;
+    }
     for (size_t i = 0; i < ids.size(); i++)
         if (i != first) ready_.push_back(ids[i]);
     status_ = Status::Running;
@@ -423,7 +432,9 @@ void Machine::retire(const Slot &s) {
     vm_->process(pid_).stats.instructions++;
     SchedInfo &me = si(pid_);
     me.vruntime += (1024ull << kVrShift) / me.weight;
+    me.used++;
     slice_++;
+    if (cfg_.sched == SchedPolicy::Mlfq && ++sinceBoost_ >= static_cast<uint64_t>(kMlfqBoost) * cfg_.vm.quantum) mlfqBoost();
 }
 
 // ---------------------------------------------------------------------------------------- kernel
@@ -462,6 +473,7 @@ void Machine::switchTo(int next) {
 
 uint64_t Machine::sliceLength() const {
     const uint64_t q = cfg_.vm.quantum;
+    if (cfg_.sched == SchedPolicy::Mlfq) return q << sched(pid_).level;
     if (cfg_.sched != SchedPolicy::Cfs) return q;
     // CFS: every runnable process should run once per period (the target latency, stretched so nobody gets
     // less than the minimum granularity), each for a share proportional to its weight.
@@ -472,25 +484,105 @@ uint64_t Machine::sliceLength() const {
     return std::max<uint64_t>(minGran, period * sched(pid_).weight / total);
 }
 
+uint64_t Machine::eevdfRequest(const SchedInfo &s) const {
+    return (static_cast<uint64_t>(cfg_.vm.quantum) * 1024 << kVrShift) / s.weight;
+}
+
+Machine::VAverage Machine::averageVruntime() const {
+    VAverage a;
+    std::vector<int> runnable(ready_.begin(), ready_.end());
+    if (vm_->process(pid_).state == vmm::PROC_RUNNING) runnable.push_back(pid_);
+    if (runnable.empty()) return a;
+    a.base = ~0ull;
+    for (int p : runnable) a.base = std::min(a.base, sched(p).vruntime);
+    for (int p : runnable) {
+        a.weight += sched(p).weight;
+        a.sum += (sched(p).vruntime - a.base) * sched(p).weight;
+    }
+    return a;
+}
+
+// v <= V, compared as (v - base) * W <= sum to avoid rounding
+bool Machine::eligible(const SchedInfo &s, const VAverage &a) {
+    if (!a.weight || s.vruntime <= a.base) return true;
+    return (s.vruntime - a.base) * a.weight <= a.sum;
+}
+
+double Machine::lag(int pid) const {
+    const vmm::Process &p = vm_->process(pid);
+    if (p.state == vmm::PROC_TERMINATED) return 0;
+    const SchedInfo &s = sched(pid);
+    if (p.state == vmm::PROC_SLEEPING) return static_cast<double>(s.lag) / 4194304.0;
+    const uint64_t v = averageOf(averageVruntime());
+    return (static_cast<double>(v) - static_cast<double>(s.vruntime)) / 4194304.0;
+}
+
 size_t Machine::bestReady() const {
+    VAverage avg;
+    if (cfg_.sched == SchedPolicy::Eevdf) avg = averageVruntime();
     size_t best = 0;
     for (size_t i = 1; i < ready_.size(); i++) {
         const SchedInfo &a = sched(ready_[i]), &b = sched(ready_[best]);
-        if (cfg_.sched == SchedPolicy::Priority ? a.nice < b.nice : cfg_.sched == SchedPolicy::Cfs && a.vruntime < b.vruntime) best = i;
+        bool better = false;
+        switch (cfg_.sched) {
+            case SchedPolicy::RoundRobin: case SchedPolicy::Fcfs: break;
+            case SchedPolicy::Priority: better = a.nice < b.nice; break;
+            case SchedPolicy::Cfs: better = a.vruntime < b.vruntime; break;
+            case SchedPolicy::Mlfq: better = a.level < b.level; break;
+            case SchedPolicy::Eevdf: {
+                // the eligible process with the earliest deadline; if none is (the running one is the only
+                // eligible process), the one closest to being eligible
+                const bool ea = eligible(a, avg), eb = eligible(b, avg);
+                better = ea != eb ? ea : ea ? a.deadline < b.deadline : a.vruntime < b.vruntime;
+                break;
+            }
+        }
+        if (better) best = i;
     }
     return best;
+}
+
+void Machine::mlfqBoost() {
+    sinceBoost_ = 0;
+    bool moved = false;
+    for (int p : vm_->pids()) {
+        if (vm_->process(p).state == vmm::PROC_TERMINATED) continue;
+        SchedInfo &s = si(p);
+        moved |= s.level != 0;
+        s.level = 0;
+        s.used = 0;
+    }
+    if (moved) event(EventKind::Level, "priority boost: every process back to queue 0");
 }
 
 int Machine::preemptTarget() {
     const bool woke = wokeUp_;
     wokeUp_ = false;
-    const bool expired = slice_ >= sliceLength();
+    SchedInfo &me = si(pid_);
+    bool expired;
+    if (cfg_.sched == SchedPolicy::Mlfq) {
+        const uint64_t allotment = static_cast<uint64_t>(cfg_.vm.quantum) << me.level;
+        expired = me.used >= allotment;
+        if (expired) {
+            me.used = 0;
+            if (me.level + 1 < kMlfqLevels) {
+                me.level++;
+                event(EventKind::Level, "moved down to queue " + std::to_string(me.level) + " after using its " +
+                                            std::to_string(allotment) + "-instruction allotment");
+            }
+        }
+    } else if (cfg_.sched == SchedPolicy::Eevdf) {
+        expired = me.vruntime >= me.deadline;   // it got what it asked for: ask again
+        if (expired) me.deadline = me.vruntime + eevdfRequest(me);
+    } else {
+        expired = slice_ >= sliceLength();
+    }
     if (ready_.empty() || cfg_.sched == SchedPolicy::Fcfs) {
         if (expired) slice_ = 0;      // nobody to give the CPU to: start a new slice
         return -1;
     }
     const size_t i = bestReady();
-    const SchedInfo &cand = sched(ready_[i]), &cur = sched(pid_);
+    const SchedInfo &cand = sched(ready_[i]), &cur = me;
     bool take = false;
     switch (cfg_.sched) {
         case SchedPolicy::RoundRobin: take = expired; break;
@@ -503,6 +595,14 @@ int Machine::preemptTarget() {
             take = (woke && cand.vruntime + gran < cur.vruntime) || (expired && cand.vruntime < cur.vruntime);
             break;
         }
+        case SchedPolicy::Mlfq: take = cand.level < cur.level || (expired && cand.level <= cur.level); break;
+        case SchedPolicy::Eevdf:
+            // the choice is made again when the running process reaches its deadline or another one wakes
+            if (expired || woke) {
+                const VAverage avg = averageVruntime();
+                take = eligible(cand, avg) && (!eligible(cur, avg) || cand.deadline < cur.deadline);
+            }
+            break;
     }
     if (!take) {
         if (expired) slice_ = 0;
@@ -548,10 +648,26 @@ void Machine::wakeSleepers() {
     for (const auto &d : due) {
         SchedInfo &s = si(d.second);
         s.sleepCycles += s.wakeAt - s.sleepStart;
-        // CFS places a sleeper at most half a period behind the others, so a long sleep earns a quick turn,
-        // not a monopoly
-        const uint64_t credit = (static_cast<uint64_t>(cfg_.vm.quantum) / 2) << kVrShift;
-        if (cfsMinVruntime_ > credit) s.vruntime = std::max(s.vruntime, cfsMinVruntime_ - credit);
+        if (cfg_.sched == SchedPolicy::Eevdf) {
+            // EEVDF puts it back with the lag it had: V - lag. Adding its weight moves the average towards
+            // it, so the lag is scaled up by (W + w) / W first, as Linux's place_entity does.
+            const VAverage a = averageVruntime();
+            const uint64_t v = averageOf(a);
+            if (a.weight) lastAvgVruntime_ = v;
+            int64_t lag = s.lag;
+            if (a.weight) {
+                const int64_t w = static_cast<int64_t>(a.weight), sw = static_cast<int64_t>(s.weight);
+                lag = lag / w * (w + sw) + lag % w * (w + sw) / w;
+            }
+            if (lag >= 0) s.vruntime = static_cast<uint64_t>(lag) > v ? 0 : v - static_cast<uint64_t>(lag);
+            else s.vruntime = v + static_cast<uint64_t>(-lag);
+            s.deadline = s.vruntime + eevdfRequest(s);
+        } else {
+            // CFS places a sleeper at most half a period behind the others, so a long sleep earns a quick
+            // turn, not a monopoly
+            const uint64_t credit = (static_cast<uint64_t>(cfg_.vm.quantum) / 2) << kVrShift;
+            if (cfsMinVruntime_ > credit) s.vruntime = std::max(s.vruntime, cfsMinVruntime_ - credit);
+        }
         vm_->process(d.second).state = vmm::PROC_READY;
         ready_.push_back(d.second);
         sleeping_--;
@@ -561,12 +677,22 @@ void Machine::wakeSleepers() {
 }
 
 void Machine::sleep(uint32_t cycles) {
+    SchedInfo &s = si(pid_);
     if (cycles == 0) {                 // sleep(0): yield, go to the back of the queue
+        // EEVDF: a yield gives up the rest of the request by pushing the deadline one request further
+        if (cfg_.sched == SchedPolicy::Eevdf) s.deadline += eevdfRequest(s);
         vm_->process(pid_).state = vmm::PROC_READY;
         ready_.push_back(pid_);
         event(EventKind::Sleep, "yield");
     } else {
-        SchedInfo &s = si(pid_);
+        if (cfg_.sched == SchedPolicy::Eevdf) {
+            // remember the lag (while still counted as runnable), within two requests either way
+            const uint64_t v = averageOf(averageVruntime());
+            lastAvgVruntime_ = v;
+            const int64_t limit = static_cast<int64_t>(2 * eevdfRequest(s));
+            const int64_t lag = static_cast<int64_t>(v) - static_cast<int64_t>(s.vruntime);
+            s.lag = std::max(-limit, std::min(limit, lag));
+        }
         s.sleepStart = clock();
         s.wakeAt = clock() + cycles;
         vm_->process(pid_).state = vmm::PROC_SLEEPING;

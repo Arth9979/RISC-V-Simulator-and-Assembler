@@ -42,8 +42,20 @@ enum class PredictorKind { Static, OneBit, TwoBit };   // Static: always predict
 //   Cfs:        Linux's Completely Fair Scheduler (2.6.23 - 6.5): the process with the smallest virtual
 //               runtime (instructions run, scaled by 1024 / weight; nice 0 = weight 1024, each nice step
 //               about 1.25x) runs. `quantum` is the target latency, shared out by weight.
-enum class SchedPolicy { RoundRobin, Fcfs, Priority, Cfs };
-const char *schedPolicyName(SchedPolicy p);                  // "rr", "fcfs", "priority", "cfs"
+//   Mlfq:       a multi-level feedback queue (the OSTEP rules): three round-robin queues with slices of
+//               quantum, 2x and 4x; a process starts in the top queue and moves down once it has used its
+//               queue's allotment (counted across sleeps, so sleeping just before it runs out does not
+//               help); a higher queue preempts a lower one; every kMlfqBoost slices' worth of instructions,
+//               every process goes back to the top so long-running ones do not starve. Nice is ignored.
+//   Eevdf:      Linux's Earliest Eligible Virtual Deadline First (6.6+): vruntime as in CFS; a process is
+//               eligible while it has received no more than its fair share (lag = average vruntime - its
+//               vruntime >= 0), and each asks for `quantum` instructions, giving a virtual deadline of
+//               vruntime + quantum * 1024 / weight. The eligible process with the earliest deadline runs.
+//               A sleeper keeps its lag, so it neither loses nor gains by sleeping.
+enum class SchedPolicy { RoundRobin, Fcfs, Priority, Cfs, Mlfq, Eevdf };
+const int kMlfqLevels = 3;
+const int kMlfqBoost = 20;                                    // boost period, in multiples of the quantum
+const char *schedPolicyName(SchedPolicy p);                  // "rr", "fcfs", "priority", "cfs", "mlfq", "eevdf"
 bool parseSchedPolicy(const std::string &s, SchedPolicy &out);
 uint32_t niceWeight(int nice);                                // Linux's sched_prio_to_weight, nice -20 .. 19
 
@@ -116,7 +128,7 @@ struct Forward {
     uint32_t value;
 };
 
-enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint, Sleep, Wake, Idle };
+enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint, Sleep, Wake, Idle, Level };
 const char *eventKindName(EventKind k);
 
 // A kernel event, for the event log.
@@ -206,7 +218,12 @@ struct SchedInfo {
     uint64_t sleepCycles = 0;          // cycles asleep
     int64_t firstRun = -1;             // when it first got the CPU (response time)
     int64_t end = -1;                  // when it exited (turnaround time)
+    int level = 0;                     // MLFQ queue, 0 = top
+    uint64_t used = 0;                 // MLFQ: instructions run in this queue (its allotment is the queue's slice)
+    uint64_t deadline = 0;             // EEVDF virtual deadline, in vruntime units
+    int64_t lag = 0;                   // EEVDF: lag when it went to sleep, in vruntime units
     double virtualRuntime() const { return static_cast<double>(vruntime) / 4194304.0; }
+    double virtualDeadline() const { return static_cast<double>(deadline) / 4194304.0; }
 };
 
 class Machine {
@@ -248,6 +265,9 @@ public:
     // Cycles a process has spent ready but not running: its age minus running and sleeping time.
     uint64_t waitCycles(int pid) const;
     const std::deque<int> &readyQueue() const { return ready_; }
+    // EEVDF lag in nice-0 instructions: positive when a process is owed CPU time (it is then eligible).
+    // A sleeping process reports the lag it keeps; a finished one 0.
+    double lag(int pid) const;
     const vmm::VMM &vm() const { return *vm_; }
     const BranchPredictor &predictor() const { return bp_; }
     const Cache *icache() const { return icache_.get(); }
@@ -294,9 +314,19 @@ private:
     bool wokeUp_ = false;              // a process woke since the last preemption check
     uint64_t pendingIdle_ = 0;         // cycles the CPU idled during this step
     uint64_t cfsMinVruntime_ = 0;
+    uint64_t sinceBoost_ = 0;          // MLFQ: instructions retired since the last priority boost
+    uint64_t lastAvgVruntime_ = 0;     // EEVDF: the average vruntime when last computed (for an idle CPU)
     std::vector<int> ended_;           // processes that exited during this step
     uint64_t clock() const { return stats_.cycles + pendingIdle_; }
     SchedInfo &si(int pid) { return sched_[static_cast<size_t>(pid - 1)]; }
+    // EEVDF: the weighted average vruntime of the runnable processes, kept as base + sum / weight with
+    // base the smallest vruntime so the products stay small
+    struct VAverage { uint64_t base = 0, weight = 0, sum = 0; };
+    VAverage averageVruntime() const;
+    uint64_t averageOf(const VAverage &a) const { return a.weight ? a.base + a.sum / a.weight : lastAvgVruntime_; }
+    static bool eligible(const SchedInfo &s, const VAverage &a);
+    uint64_t eevdfRequest(const SchedInfo &s) const;   // the slice as a vruntime distance
+    void mlfqBoost();
     uint64_t sliceLength() const;      // instructions the running process may run before a preemption check
     size_t bestReady() const;          // index in ready_ of the process the policy would run next
     int preemptTarget();               // at an instruction boundary: the process to switch to, or -1
