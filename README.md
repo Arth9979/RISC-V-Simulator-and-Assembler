@@ -43,7 +43,7 @@ The simulator itself is a dark, high-density workbench, with a light theme avail
   - *Memory:* code, data, heap and stack views; word or byte cells; hex, dec or ASCII; the word read or written this cycle highlighted; PC, SP and heap-break markers.
   - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
   - *Cache:* the instruction and data caches line by line (tag, valid, dirty, replacement order), each access split into tag, set index and offset with its hit or miss, eviction and cost, and hit rates and stall cycles.
-  - *Processes:* every process with its state, exit code, instructions and share of the CPU, and the round-robin schedule drawn as a timeline of turns.
+  - *Processes:* every process with its state, nice value, CPU share, and waiting, response and turnaround times; a timeline of turns, sleeps and idle time; and a switch between the round-robin, FCFS, priority and CFS schedulers that re-runs the programs so policies can be compared.
   - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
   - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
@@ -86,6 +86,7 @@ build/rvsim prog.asm --no-forwarding --predictor 1bit
 build/rvsim prog.asm --json state.json --trace cycles.jsonl
 build/rvsim a.asm b.asm --vm --frames 4 --page-size 256 --policy lru --quantum 50   # two processes
 build/rvsim a.asm b.asm --break 2:0x10        # pause when process 2 fetches 0x10
+build/rvsim a.asm b.asm --sched cfs --nice 2:5   # Linux's fair scheduler; process 2 gets about a quarter of the CPU
 build/rvasm program.asm program.mc            # just assemble
 ```
 
@@ -146,6 +147,7 @@ A program ends when it runs past its last instruction, or with an exit system ca
 | 10 | `exit` (code 0) |
 | 11 | `print_char(a0)` |
 | 17, 93 | `exit(a0)` |
+| 32 | `sleep(a0)`: give up the CPU for `a0` cycles (0 yields) |
 
 `ebreak` stops the run, and the next step resumes after it.
 
@@ -208,7 +210,7 @@ Each instruction line gives the address, the instruction word, its disassembly (
 ## Tests
 
 ```bash
-python3 tests/run_tests.py            # builds, then ~290 checks
+python3 tests/run_tests.py            # builds, then ~300 checks
 python3 tests/fuzz.py -n 200 --vm     # random programs vs. a Python RV32IM model, every CPU / VM configuration
 python3 tests/fuzz.py -n 100 --multi  # random programs running concurrently as processes
 python3 tests/test_vmm.py             # replacement policies and TLB vs. independent Python models

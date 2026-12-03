@@ -30,7 +30,7 @@ enum Policy { POLICY_FIFO, POLICY_LRU, POLICY_CLOCK, POLICY_OPT };
 enum TlbPolicy { TLB_FIFO, TLB_LRU };
 enum Access { ACC_READ = 0, ACC_WRITE = 1, ACC_FETCH = 2 };
 enum Fault { FAULT_NONE = 0, FAULT_NONRESIDENT, FAULT_INVALID, FAULT_PROTECTION };
-enum ProcState { PROC_READY, PROC_RUNNING, PROC_TERMINATED };
+enum ProcState { PROC_READY, PROC_RUNNING, PROC_TERMINATED, PROC_SLEEPING };
 enum SysAction { SYS_CONTINUE, SYS_EXIT };
 
 const char *policyName(Policy p);
@@ -57,7 +57,7 @@ struct Config {
     uint32_t writebackCycles = 100; // extra cost when the victim is dirty
     uint32_t switchCycles = 50;     // context switch
     uint32_t memCycles = 1;         // base cost of a memory access, used only for the latency statistic
-    uint32_t quantum = 100;         // instructions per scheduling slice (multi-process)
+    uint32_t quantum = 100;         // instructions per scheduling slice; the target latency of the fair scheduler
     uint32_t stackBytes = 8192;     // size of each process's stack region
     uint32_t heapMaxBytes = 262144; // upper bound for sbrk
     bool trace = false;             // keep an event log

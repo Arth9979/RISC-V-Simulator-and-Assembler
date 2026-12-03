@@ -2,7 +2,7 @@
 // recommended configuration.
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, ChevronDown, Terminal } from 'lucide-react'
-import { EXAMPLES, PROCESS_EXAMPLE, TOPICS, optionFlags, type Topic } from '../examples'
+import { EXAMPLES, PROCESS_EXAMPLES, TOPICS, optionFlags, type Topic } from '../examples'
 import { cn } from '../ui/primitives'
 import { appLink, githubFile } from './links'
 import { CodeBlock, PageHeader, Tag } from './ui'
@@ -32,7 +32,7 @@ function useTopic(): [Topic | 'All', (t: Topic | 'All') => void] {
 export default function Examples() {
   const [topic, setTopic] = useTopic()
   const shown = EXAMPLES.filter((e) => topic === 'All' || e.topics.includes(topic))
-  const showProcesses = topic === 'All' || PROCESS_EXAMPLE.topics.includes(topic)
+  const processes = PROCESS_EXAMPLES.filter((x) => topic === 'All' || x.topics.includes(topic))
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6 md:py-16">
@@ -58,18 +58,18 @@ export default function Examples() {
                 source={ex.source}
                 action={<a href={appLink(ex.id)} className="btn-primary h-9 px-3.5 text-sm">Open in Simulator <ArrowRight className="size-4" aria-hidden /></a>} />
         ))}
-        {showProcesses && (
-          <Card title={PROCESS_EXAMPLE.title} summary={PROCESS_EXAMPLE.summary} file="examples/processes/"
-                tags={[...PROCESS_EXAMPLE.topics.map((t) => ({ t, mono: false })), { t: '--quantum 50', mono: true }]}
-                source={PROCESS_EXAMPLE.files.map((f) => `# ---- ${f.name}\n${f.source}`).join('\n')}
+        {processes.map((ex) => (
+          <Card key={ex.id} title={ex.title} summary={ex.summary} file="examples/processes/"
+                tags={[...ex.topics.map((t) => ({ t, mono: false })), { t: ex.flags, mono: true }]}
+                source={ex.files.map((f) => `# ---- ${f.name}\n${f.source}`).join('\n')}
                 action={
                   <div className="w-full space-y-3">
-                    <a href={appLink(PROCESS_EXAMPLE.id)} className="btn-primary h-9 px-3.5 text-sm">Open in Simulator <ArrowRight className="size-4" aria-hidden /></a>
+                    <a href={appLink(ex.id)} className="btn-primary h-9 px-3.5 text-sm">Open in Simulator <ArrowRight className="size-4" aria-hidden /></a>
                     <p className="flex items-center gap-1.5 pt-1 text-xs text-fg-3"><Terminal className="size-3.5" aria-hidden /> Or on the command line:</p>
-                    <CodeBlock lang="shell" code={`$ ${PROCESS_EXAMPLE.command}`} />
+                    <CodeBlock lang="shell" code={`$ ${ex.command}`} />
                   </div>
                 } />
-        )}
+        ))}
       </div>
     </main>
   )

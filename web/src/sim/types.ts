@@ -4,6 +4,8 @@ export type Status = 'running' | 'finished' | 'breakpoint' | 'cycle-limit'
 export type StageName = 'IF' | 'ID' | 'EX' | 'MEM' | 'WB'
 export const STAGES: StageName[] = ['IF', 'ID', 'EX', 'MEM', 'WB']
 
+export type Scheduler = 'rr' | 'fcfs' | 'priority' | 'cfs'
+
 export interface Options {
   model: 'pipelined' | 'single-cycle'
   forwarding: boolean
@@ -21,6 +23,7 @@ export interface Options {
   walkCycles: number
   switchCycles: number
   quantum: number
+  scheduler: Scheduler
   stackBytes: number
   heapMaxBytes: number
   maxCycles: number
@@ -54,6 +57,7 @@ export const DEFAULT_OPTIONS: Options = {
   walkCycles: 10,
   switchCycles: 50,
   quantum: 100,
+  scheduler: 'rr',
   stackBytes: 8192,
   heapMaxBytes: 262144,
   maxCycles: 10000000,
@@ -107,7 +111,7 @@ export interface Forward {
   value: number
 }
 
-export type EventKind = 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'kill' | 'exit' | 'breakpoint'
+export type EventKind = 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'kill' | 'exit' | 'breakpoint' | 'sleep' | 'wake' | 'idle'
 
 export interface SimEvent {
   cycle: number
@@ -250,12 +254,27 @@ export interface Stats {
   cacheStallCycles: number
   traps: number
   contextSwitches: number
+  idleCycles: number
+}
+
+/** Scheduling state and timing of a process; times are cycles since the start. */
+export interface SchedInfo {
+  nice: number
+  weight: number
+  vruntime: number               // CFS virtual runtime, in nice-0 instructions
+  runCycles: number
+  waitCycles: number             // ready but not running
+  sleepCycles: number
+  firstRun: number               // -1 until it first gets the CPU
+  end: number                    // -1 while alive
+  wakeAt?: number                // while sleeping
 }
 
 export interface ProcessState {
   pid: number
   name: string
-  state: 'ready' | 'running' | 'terminated'
+  state: 'ready' | 'running' | 'sleeping' | 'terminated'
+  sched: SchedInfo
   reason?: string
   exitCode?: number
   pc: number
@@ -286,6 +305,7 @@ export interface MachineState {
   status: Status
   config: Record<string, string | number | boolean>
   stats: Stats
+  readyQueue: number[]            // ready pids in arrival order; the running process is not in it
   processes: ProcessState[]
   vm?: VmStats
   caches?: { icache?: { stats: CacheStats }; dcache?: { stats: CacheStats } }

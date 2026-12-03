@@ -5,8 +5,8 @@ import type { Options } from './sim/types'
 const files = import.meta.glob('../../examples/*.asm', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 const processFiles = import.meta.glob('../../examples/processes/*.asm', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
-export type Topic = 'Pipeline hazards' | 'Branch prediction' | 'Caches' | 'Virtual memory' | 'Syscalls & heap' | 'Multi-process'
-export const TOPICS: Topic[] = ['Pipeline hazards', 'Branch prediction', 'Caches', 'Virtual memory', 'Syscalls & heap', 'Multi-process']
+export type Topic = 'Pipeline hazards' | 'Branch prediction' | 'Caches' | 'Virtual memory' | 'Syscalls & heap' | 'Multi-process' | 'Scheduling'
+export const TOPICS: Topic[] = ['Pipeline hazards', 'Branch prediction', 'Caches', 'Virtual memory', 'Syscalls & heap', 'Multi-process', 'Scheduling']
 
 interface Meta {
   title: string
@@ -82,16 +82,43 @@ export const EXAMPLES: Example[] = Object.entries(files)
   })
   .sort((a, b) => (ORDER.indexOf(a.id) + 1 || 99) - (ORDER.indexOf(b.id) + 1 || 99))
 
-// Several programs running as processes, one per editor tab in the simulator (?example=processes).
-export const PROCESS_EXAMPLE = {
-  id: 'processes',
-  title: 'Two processes',
-  summary: 'Two programs at the same virtual addresses, each with its own pages, scheduled round-robin every 50 instructions.',
-  topics: ['Multi-process', 'Virtual memory'] as Topic[],
-  command: 'rvsim examples/processes/counter.asm examples/processes/summer.asm --vm --frames 4 --quantum 50',
-  files: Object.entries(processFiles).map(([path, source]) => ({ name: `${fileId(path)}.asm`, source })),
-  options: { virtualMemory: true, frames: 4, quantum: 50 } as Partial<Options>,
+// Several programs running as processes, one per editor tab in the simulator (?example=<id>).
+export interface ProcessExample {
+  id: string
+  title: string
+  summary: string
+  topics: Topic[]
+  command: string                 // the same run on the command line
+  flags: string                   // its notable options, for a tag
+  files: { name: string; source: string }[]
+  options: Partial<Options>
 }
+const processFile = (id: string) => ({ name: `${id}.asm`, source: processFiles[`../../examples/processes/${id}.asm`] ?? '' })
+
+export const PROCESS_EXAMPLES: ProcessExample[] = [
+  {
+    id: 'processes',
+    title: 'Two processes',
+    summary: 'Two programs at the same virtual addresses, each with its own pages, scheduled round-robin every 50 instructions.',
+    topics: ['Multi-process', 'Virtual memory'],
+    command: 'rvsim examples/processes/counter.asm examples/processes/summer.asm --vm --frames 4 --quantum 50',
+    flags: '--quantum 50',
+    files: ['counter', 'summer'].map(processFile),
+    options: { virtualMemory: true, frames: 4, quantum: 50 },
+  },
+  {
+    id: 'scheduling',
+    title: 'Interactive vs CPU-bound',
+    summary: 'A process that prints a line and sleeps, next to one that never stops computing. Switch the scheduler and compare how long the interactive one waits.',
+    topics: ['Multi-process', 'Scheduling'],
+    command: 'rvsim examples/processes/cruncher.asm examples/processes/interactive.asm --sched cfs',
+    flags: '--sched cfs',
+    files: ['cruncher', 'interactive'].map(processFile),
+    options: { scheduler: 'cfs' },
+  },
+]
+export const PROCESS_EXAMPLE = PROCESS_EXAMPLES[0]
+export const processExample = (id: string) => PROCESS_EXAMPLES.find((x) => x.id === id)
 
 /** Command-line flags equivalent to an example's recommended options (for display). */
 export function optionFlags(o: Partial<Options> | undefined): string[] {

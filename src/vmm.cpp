@@ -808,7 +808,7 @@ void VMM::dumpStats(std::ostream &os) const {
         os << "P" << p.pid << " Name: " << p.name << "\n";
         os << "P" << p.pid << " State: "
            << (p.state == PROC_TERMINATED ? "terminated (" + p.termReason + ", code " + std::to_string(p.exitCode) + ")"
-                                          : (p.state == PROC_RUNNING ? "running" : "ready")) << "\n";
+                                          : (p.state == PROC_RUNNING ? "running" : p.state == PROC_SLEEPING ? "sleeping" : "ready")) << "\n";
         os << "P" << p.pid << " Resident Pages: " << resident << "\n";
         os << "P" << p.pid << " Accesses: " << (p.stats.reads + p.stats.writes + p.stats.fetches) << "\n";
         os << "P" << p.pid << " Page Faults: " << p.stats.faults << "\n";

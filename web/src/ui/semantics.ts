@@ -32,6 +32,9 @@ export const EVENT_TONE: Record<EventKind, Tone> = {
   kill: 'red',
   exit: 'green',
   breakpoint: 'amber',
+  sleep: 'teal',
+  wake: 'teal',
+  idle: 'slate',
 }
 
 export const EVENT_LABEL: Record<EventKind, string> = {
@@ -42,6 +45,9 @@ export const EVENT_LABEL: Record<EventKind, string> = {
   kill: 'Kill',
   exit: 'Exit',
   breakpoint: 'Breakpoint',
+  sleep: 'Sleep',
+  wake: 'Wake',
+  idle: 'Idle',
 }
 
 export const REGION_TONE: Record<string, Tone> = { code: 'blue', data: 'amber', heap: 'purple', stack: 'green' }

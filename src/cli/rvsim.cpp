@@ -41,10 +41,17 @@ CPU
   --max-cycles N                  stop after N cycles (default 10000000; exit code 3)
   --break [PID:]ADDR              pause when the instruction at ADDR is fetched (repeatable); with PID,
                                   only in that process (every process's code starts at 0)
+Processes (each program file runs as its own process)
+  --sched rr|fcfs|priority|cfs    scheduler: round-robin (default), first-come first-served, priority by
+                                  nice value, or Linux's Completely Fair Scheduler
+  --quantum N                     time slice in instructions (default 100); for cfs, the target latency
+  --nice PID:N                    nice value of a process, -20 (favoured) .. 19, for priority and cfs
+                                  (repeatable; default 0)
+  A program can give up the CPU with ecall 32: sleep(a0 cycles), or yield with a0 = 0.
 Memory (same address space in every mode; --vm adds paging)
   --vm                            demand paging with the options below
   --page-size N  --frames N  --tlb N  --policy fifo|lru|clock|opt  --tlb-policy fifo|lru  --tlb-flush
-  --fault-cycles N  --wb-cycles N  --walk-cycles N  --switch-cycles N  --quantum N
+  --fault-cycles N  --wb-cycles N  --walk-cycles N  --switch-cycles N
   --stack-bytes N  --heap-max N
   (the older --vm-<name> spellings are accepted too)
 Caches (off by default; timing only, they never change results)
@@ -147,6 +154,25 @@ int main(int argc, char **argv) {
         else if (a == "--wb-cycles") { value(n); cfg.vm.writebackCycles = static_cast<uint32_t>(n); }
         else if (a == "--walk-cycles") { value(n); cfg.vm.tlbMissCycles = static_cast<uint32_t>(n); }
         else if (a == "--switch-cycles") { value(n); cfg.vm.switchCycles = static_cast<uint32_t>(n); }
+        else if (a == "--sched") {
+            std::string p = text();
+            if (!rv::parseSchedPolicy(p, cfg.sched)) { std::cerr << "rvsim: unknown scheduler '" << p << "' (rr, fcfs, priority or cfs)\n"; return 2; }
+        }
+        else if (a == "--nice") {
+            std::string b = text();
+            size_t colon = b.find(':');
+            uint64_t pid = 0;
+            long v = 0;
+            char *end = nullptr;
+            if (colon != std::string::npos) v = std::strtol(b.c_str() + colon + 1, &end, 10);
+            if (colon == std::string::npos || !parseU64(b.substr(0, colon), pid) || pid < 1 || pid > 64 || end == b.c_str() + colon + 1 ||
+                *end || v < -20 || v > 19) {
+                std::cerr << "rvsim: --nice expects PID:N with N from -20 to 19\n";
+                return 2;
+            }
+            if (cfg.nice.size() < pid) cfg.nice.resize(pid, 0);
+            cfg.nice[pid - 1] = static_cast<int>(v);
+        }
         else if (a == "--quantum") { value(n); cfg.vm.quantum = static_cast<uint32_t>(n); }
         else if (a == "--stack-bytes") { value(n); cfg.vm.stackBytes = static_cast<uint32_t>(n); }
         else if (a == "--heap-max") { value(n); cfg.vm.heapMaxBytes = static_cast<uint32_t>(n); }

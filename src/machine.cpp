@@ -15,7 +15,34 @@ std::string hex(uint32_t v) {
 
 const size_t kLogLimit = 200000;
 
+const uint32_t kNiceWeights[40] = {
+    88761, 71755, 56483, 46273, 36291, 29154, 23254, 18705, 14949, 11916,
+    9548,  7620,  6100,  4904,  3906,  3121,  2501,  1991,  1586,  1277,
+    1024,  820,   655,   526,   423,   335,   272,   215,   172,   137,
+    110,   87,    70,    56,    45,    36,    29,    23,    18,    15,
+};
+const int kVrShift = 22;   // vruntime fixed point: 1 nice-0 instruction = 2^22
+
 }  // namespace
+
+const char *schedPolicyName(SchedPolicy p) {
+    switch (p) {
+        case SchedPolicy::RoundRobin: return "rr";
+        case SchedPolicy::Fcfs: return "fcfs";
+        case SchedPolicy::Priority: return "priority";
+        case SchedPolicy::Cfs: return "cfs";
+    }
+    return "?";
+}
+
+bool parseSchedPolicy(const std::string &s, SchedPolicy &out) {
+    for (SchedPolicy p : {SchedPolicy::RoundRobin, SchedPolicy::Fcfs, SchedPolicy::Priority, SchedPolicy::Cfs})
+        if (s == schedPolicyName(p)) { out = p; return true; }
+    if (s == "round-robin") { out = SchedPolicy::RoundRobin; return true; }
+    return false;
+}
+
+uint32_t niceWeight(int nice) { return kNiceWeights[std::min(19, std::max(-20, nice)) + 20]; }
 
 const char *trapName(Trap t) {
     switch (t) {
@@ -43,6 +70,9 @@ const char *eventKindName(EventKind k) {
         case EventKind::Kill: return "kill";
         case EventKind::Exit: return "exit";
         case EventKind::Breakpoint: return "breakpoint";
+        case EventKind::Sleep: return "sleep";
+        case EventKind::Wake: return "wake";
+        case EventKind::Idle: return "idle";
     }
     return "?";
 }
@@ -55,6 +85,7 @@ static std::string syscallName(uint32_t a7) {
         case 10: return "exit";
         case 11: return "print_char";
         case 17: case 93: return "exit";
+        case 32: return "sleep";
     }
     return "ecall " + std::to_string(a7);
 }
@@ -170,8 +201,26 @@ bool Machine::load(const std::vector<Program> &programs, std::string &err) {
         }
         vm_->setReferenceString(cfg_.optReferences);
     }
+    sched_.assign(programs.size(), SchedInfo());
+    for (size_t i = 0; i < programs.size(); i++) {
+        int n = i < cfg_.nice.size() ? cfg_.nice[i] : 0;
+        if (n < -20 || n > 19) { err = "nice values go from -20 to 19 (pid " + std::to_string(i + 1) + " has " + std::to_string(n) + ")"; return false; }
+        sched_[i].nice = n;
+        sched_[i].weight = niceWeight(n);
+    }
+    ready_.clear();
+    sleeping_ = 0;
+    wokeUp_ = false;
+    pendingIdle_ = 0;
+    cfsMinVruntime_ = 0;
+    std::vector<int> ids = vm_->pids();
+    size_t first = 0;
+    for (size_t i = 1; i < ids.size(); i++)   // priority and CFS start with the best process; the queues with pid 1
+        if (cfg_.sched == SchedPolicy::Priority && sched_[i].nice < sched_[first].nice) first = i;
+    for (size_t i = 0; i < ids.size(); i++)
+        if (i != first) ready_.push_back(ids[i]);
     status_ = Status::Running;
-    loadContext(vm_->pids().front());
+    loadContext(ids[first]);
     return true;
 }
 
@@ -191,6 +240,15 @@ uint32_t Machine::readWord(int pid, uint32_t addr) const { return vm_->debugLoad
 
 const Program &Machine::program(int pid) const { return programs_.at(static_cast<size_t>(pid - 1)); }
 
+uint64_t Machine::waitCycles(int pid) const {
+    const SchedInfo &s = sched(pid);
+    uint64_t age = s.end >= 0 ? static_cast<uint64_t>(s.end) : stats_.cycles;
+    uint64_t asleep = s.sleepCycles;
+    if (vm_->process(pid).state == vmm::PROC_SLEEPING && stats_.cycles > s.sleepStart) asleep += stats_.cycles - s.sleepStart;
+    uint64_t busy = s.runCycles + asleep;
+    return age > busy ? age - busy : 0;
+}
+
 uint32_t Machine::textEnd() const { return program(pid_).textEnd(); }
 
 // ---------------------------------------------------------------------------------------- stepping
@@ -204,9 +262,17 @@ Status Machine::step() {
     vm_->setTime(stats_.cycles);
     pendingStall_ = 0;
     pendingCacheStall_ = 0;
+    pendingIdle_ = 0;
+    ended_.clear();
+    const int running = pid_;
+    if (sleeping_) wakeSleepers();
     if (cfg_.model == CpuModel::Pipelined) cyclePipelined();
     else stepSingleCycle();
-    stats_.cycles += 1 + pendingStall_ + pendingCacheStall_;
+    const uint64_t busy = 1 + pendingStall_ + pendingCacheStall_;
+    si(running).runCycles += busy;
+    stats_.cycles += busy + pendingIdle_;
+    stats_.idleCycles += pendingIdle_;
+    for (int p : ended_) si(p).end = static_cast<int64_t>(stats_.cycles);
     stats_.vmStallCycles += pendingStall_;
     stats_.cacheStallCycles += pendingCacheStall_;
     if (status_ == Status::Running && !breakpoints_.empty()) {
@@ -236,9 +302,13 @@ Status Machine::run(uint64_t maxSteps) {
 }
 
 void Machine::event(EventKind kind, const std::string &text) {
+    eventAs(pid_, kind, text);
+}
+
+void Machine::eventAs(int pid, EventKind kind, const std::string &text) {
     Event e;
-    e.cycle = stats_.cycles;
-    e.pid = pid_;
+    e.cycle = clock();
+    e.pid = pid;
     e.kind = kind;
     e.text = text;
     last_.events.push_back(e);
@@ -351,6 +421,8 @@ void Machine::retire(const Slot &s) {
         stats_.controlStallCycles += 2;   // the two younger instructions fetched meanwhile are squashed
     }
     vm_->process(pid_).stats.instructions++;
+    SchedInfo &me = si(pid_);
+    me.vruntime += (1024ull << kVrShift) / me.weight;
     slice_++;
 }
 
@@ -369,12 +441,16 @@ void Machine::loadContext(int pid) {
     p.state = vmm::PROC_RUNNING;
     pid_ = pid;
     slice_ = 0;
+    if (si(pid).firstRun < 0) si(pid).firstRun = static_cast<int64_t>(clock());
     squashPipeline();
 }
 
 void Machine::switchTo(int next) {
     int prev = pid_;
-    if (vm_->process(prev).state != vmm::PROC_TERMINATED) vm_->process(prev).state = vmm::PROC_READY;
+    if (vm_->process(prev).state == vmm::PROC_RUNNING) {   // preempted: back to the ready queue
+        vm_->process(prev).state = vmm::PROC_READY;
+        ready_.push_back(prev);
+    }
     loadContext(next);
     bp_.reset();                      // the predictor is tagged by pc only, and every process starts at 0
     if (cfg_.virtualMemory) pendingStall_ += cfg_.vm.switchCycles;
@@ -384,21 +460,126 @@ void Machine::switchTo(int next) {
     event(EventKind::ContextSwitch, "context switch from pid " + std::to_string(prev) + " to pid " + std::to_string(next));
 }
 
-static int nextReady(const vmm::VMM &vm, int cur) {
-    std::vector<int> ids = vm.pids();
-    auto alive = [&](int p) { return vm.process(p).state != vmm::PROC_TERMINATED; };
-    for (int p : ids) if (p > cur && alive(p)) return p;
-    for (int p : ids) if (p != cur && alive(p)) return p;
-    return -1;
+uint64_t Machine::sliceLength() const {
+    const uint64_t q = cfg_.vm.quantum;
+    if (cfg_.sched != SchedPolicy::Cfs) return q;
+    // CFS: every runnable process should run once per period (the target latency, stretched so nobody gets
+    // less than the minimum granularity), each for a share proportional to its weight.
+    const uint64_t minGran = std::max<uint64_t>(1, q / 8);
+    uint64_t total = sched(pid_).weight;
+    for (int p : ready_) total += sched(p).weight;
+    const uint64_t period = std::max<uint64_t>(q, minGran * (ready_.size() + 1));
+    return std::max<uint64_t>(minGran, period * sched(pid_).weight / total);
 }
 
-void Machine::afterExit() {
-    int next = nextReady(*vm_, pid_);
-    if (next < 0) status_ = Status::Finished;
+size_t Machine::bestReady() const {
+    size_t best = 0;
+    for (size_t i = 1; i < ready_.size(); i++) {
+        const SchedInfo &a = sched(ready_[i]), &b = sched(ready_[best]);
+        if (cfg_.sched == SchedPolicy::Priority ? a.nice < b.nice : cfg_.sched == SchedPolicy::Cfs && a.vruntime < b.vruntime) best = i;
+    }
+    return best;
+}
+
+int Machine::preemptTarget() {
+    const bool woke = wokeUp_;
+    wokeUp_ = false;
+    const bool expired = slice_ >= sliceLength();
+    if (ready_.empty() || cfg_.sched == SchedPolicy::Fcfs) {
+        if (expired) slice_ = 0;      // nobody to give the CPU to: start a new slice
+        return -1;
+    }
+    const size_t i = bestReady();
+    const SchedInfo &cand = sched(ready_[i]), &cur = sched(pid_);
+    bool take = false;
+    switch (cfg_.sched) {
+        case SchedPolicy::RoundRobin: take = expired; break;
+        case SchedPolicy::Fcfs: break;
+        case SchedPolicy::Priority: take = cand.nice < cur.nice || (expired && cand.nice == cur.nice); break;
+        case SchedPolicy::Cfs: {
+            // a process that just woke preempts if it is well behind (by the minimum granularity);
+            // otherwise the running one keeps the CPU until its share of the period is used
+            const uint64_t gran = std::max<uint64_t>(1, cfg_.vm.quantum / 8) << kVrShift;
+            take = (woke && cand.vruntime + gran < cur.vruntime) || (expired && cand.vruntime < cur.vruntime);
+            break;
+        }
+    }
+    if (!take) {
+        if (expired) slice_ = 0;
+        return -1;
+    }
+    const int next = ready_[i];
+    ready_.erase(ready_.begin() + static_cast<std::ptrdiff_t>(i));
+    return next;
+}
+
+void Machine::schedule() {
+    const int prev = pid_;
+    while (ready_.empty()) {
+        if (!sleeping_) { status_ = Status::Finished; return; }
+        uint64_t wake = ~0ull;
+        for (int p : vm_->pids())
+            if (vm_->process(p).state == vmm::PROC_SLEEPING) wake = std::min(wake, sched(p).wakeAt);
+        if (wake > clock()) {
+            event(EventKind::Idle, "CPU idle for " + std::to_string(wake - clock()) + " cycles: every process is asleep");
+            pendingIdle_ += wake - clock();
+        }
+        wakeSleepers();
+    }
+    wokeUp_ = false;
+    const size_t i = bestReady();
+    const int next = ready_[i];
+    ready_.erase(ready_.begin() + static_cast<std::ptrdiff_t>(i));
+    if (next == prev) loadContext(next);   // it slept and nobody else was ready: no switch
     else switchTo(next);
 }
 
-bool Machine::preemptDue() const { return slice_ >= cfg_.vm.quantum && vm_->liveProcesses() > 1; }
+void Machine::wakeSleepers() {
+    // in order of wake-up time, then pid
+    std::vector<std::pair<uint64_t, int>> due;
+    for (int p : vm_->pids())
+        if (vm_->process(p).state == vmm::PROC_SLEEPING && sched(p).wakeAt <= clock()) due.push_back({sched(p).wakeAt, p});
+    std::sort(due.begin(), due.end());
+    if (due.empty()) return;
+    uint64_t minVr = ~0ull;   // the fair scheduler's clock: the smallest vruntime of the runnable processes
+    if (vm_->process(pid_).state == vmm::PROC_RUNNING) minVr = sched(pid_).vruntime;
+    for (int p : ready_) minVr = std::min(minVr, sched(p).vruntime);
+    if (minVr != ~0ull) cfsMinVruntime_ = std::max(cfsMinVruntime_, minVr);
+    for (const auto &d : due) {
+        SchedInfo &s = si(d.second);
+        s.sleepCycles += s.wakeAt - s.sleepStart;
+        // CFS places a sleeper at most half a period behind the others, so a long sleep earns a quick turn,
+        // not a monopoly
+        const uint64_t credit = (static_cast<uint64_t>(cfg_.vm.quantum) / 2) << kVrShift;
+        if (cfsMinVruntime_ > credit) s.vruntime = std::max(s.vruntime, cfsMinVruntime_ - credit);
+        vm_->process(d.second).state = vmm::PROC_READY;
+        ready_.push_back(d.second);
+        sleeping_--;
+        wokeUp_ = true;
+        eventAs(d.second, EventKind::Wake, "woke up after " + std::to_string(s.wakeAt - s.sleepStart) + " cycles");
+    }
+}
+
+void Machine::sleep(uint32_t cycles) {
+    if (cycles == 0) {                 // sleep(0): yield, go to the back of the queue
+        vm_->process(pid_).state = vmm::PROC_READY;
+        ready_.push_back(pid_);
+        event(EventKind::Sleep, "yield");
+    } else {
+        SchedInfo &s = si(pid_);
+        s.sleepStart = clock();
+        s.wakeAt = clock() + cycles;
+        vm_->process(pid_).state = vmm::PROC_SLEEPING;
+        sleeping_++;
+        event(EventKind::Sleep, "sleep(" + std::to_string(cycles) + ")");
+    }
+    schedule();
+}
+
+void Machine::afterExit() {
+    ended_.push_back(pid_);
+    schedule();
+}
 
 void Machine::kill(const std::string &reason, int code, uint32_t atPc, bool hasAddr, uint32_t addr) {
     saveContext(atPc);
@@ -423,6 +604,11 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
             retire(s);
             saveContext(s.pc + 4);
             uint32_t a7 = x_[17], a0 = x_[10], ret = a0, cycles = 0;
+            if (a7 == 32) {
+                pc_ = s.pc + 4;
+                sleep(a0);
+                break;
+            }
             vmm::SysAction act = vm_->syscall(pid_, a7, a0, ret, cycles);
             pendingStall_ += cycles;
             if (act == vmm::SYS_EXIT) {
@@ -502,11 +688,10 @@ void Machine::stepSingleCycle() {
     pc_ = s.ex.nextPc;
     retire(s);
     last_.stage[static_cast<int>(Stage::WB)] = s;
-    if (preemptDue()) {
+    int next = preemptTarget();
+    if (next >= 0) {
         saveContext(pc_);
-        int next = nextReady(*vm_, pid_);
-        if (next >= 0) { switchTo(next); }
-        else slice_ = 0;
+        switchTo(next);
     }
 }
 
@@ -537,16 +722,15 @@ void Machine::cyclePipelined() {
     if (wb.valid) {
         if (writesRd(wb.in.op)) writeReg(wb.in.rd, wb.result);
         retire(wb);
-        if (preemptDue()) {
+        int next = preemptTarget();
+        if (next >= 0) {
             // The next instruction in program order is the oldest one still in flight; everything older
             // has resolved, so it is on the correct path. Preempting at an exact retired-instruction count
             // keeps the schedule independent of pipeline timing.
             uint32_t resume = mem.valid ? mem.pc : ex.valid ? ex.pc : id.valid ? id.pc : pc_;
             squashPipeline();
             saveContext(resume);
-            int next = nextReady(*vm_, pid_);
-            if (next >= 0) { switchTo(next); }
-            else { slice_ = 0; pc_ = resume; }
+            switchTo(next);
             return;
         }
     }

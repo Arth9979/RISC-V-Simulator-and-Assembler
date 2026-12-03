@@ -36,8 +36,9 @@ export class SimulatorClient {
   assemble(source: string) {
     return this.call<{ ok: boolean; errors: Diagnostic[]; listing?: Listing }, 'assemble'>('assemble', { source })
   }
-  load(sources: string[], names: string[], options: Options) {
-    return this.call<{ ok: boolean; errors: Diagnostic[] }, 'load'>('load', { sources, names, options })
+  /** One process per source; `nice` holds each one's nice value (-20 .. 19) for the priority and CFS schedulers. */
+  load(sources: string[], names: string[], nice: number[], options: Options) {
+    return this.call<{ ok: boolean; errors: Diagnostic[] }, 'load'>('load', { sources, names, nice, options })
   }
   step(n: number) {
     return this.call<StepResult, 'step'>('step', { n })

@@ -3,6 +3,7 @@ import * as Collapsible from '@radix-ui/react-collapsible'
 import { ChevronRight, RotateCcw } from 'lucide-react'
 import { Button, cn, Drawer, Segmented, Switch } from '../ui/primitives'
 import { DEFAULT_OPTIONS, type Options } from '../sim/types'
+import { SCHEDULERS } from '../sim/schedulers'
 
 const powersOfTwo = (from: number, to: number) => {
   const out: number[] = []
@@ -115,8 +116,16 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
       </Group>
 
       <Group title="Processes">
-        <p className="pb-1 text-2xs leading-4 text-fg-3">Each editor tab runs as a process; they take turns round-robin.</p>
-        <Row label="Time slice" hint="instructions per turn"><NumberInput value={draft.quantum} min={1} max={1e7} onChange={(v) => set('quantum', v)} /></Row>
+        <p className="pb-1 text-2xs leading-4 text-fg-3">Each editor tab runs as a process. Set each one's nice value on the Processes page.</p>
+        <Row label="Scheduler">
+          <select className="control w-40" value={draft.scheduler} onChange={(e) => set('scheduler', e.target.value as Options['scheduler'])}>
+            {SCHEDULERS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </Row>
+        <Row label={draft.scheduler === 'cfs' ? 'Target latency' : 'Time slice'}
+             hint={draft.scheduler === 'cfs' ? 'instructions; shared out by weight' : draft.scheduler === 'fcfs' ? 'unused: FCFS never preempts' : 'instructions per turn'}>
+          <NumberInput value={draft.quantum} min={1} max={1e7} onChange={(v) => set('quantum', v)} />
+        </Row>
         <Row label="Context switch" hint={draft.virtualMemory ? 'cycles' : 'cycles, with virtual memory on'}>
           <NumberInput value={draft.switchCycles} min={0} max={1e6} onChange={(v) => set('switchCycles', v)} />
         </Row>

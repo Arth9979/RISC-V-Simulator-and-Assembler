@@ -3,7 +3,7 @@
 // the link is the program.
 //
 // Format: "z" + base64url(deflate-raw(JSON)), or "j" + base64url(JSON) where CompressionStream is missing.
-// JSON: {v: 1, f: [[name, source], ...], o?: {option: value}, b?: [[line, ...], ...], p?: page, a?: active}
+// JSON: {v: 1, f: [[name, source], ...], o?: {option: value}, b?: [[line, ...], ...], n?: [nice, ...], p?: page, a?: active}
 //
 // Self-contained (no runtime imports), so tests/test_share.mjs can load it in Node.
 
@@ -11,6 +11,7 @@ export interface SharedProgram {
   name: string
   source: string
   breakpoints: number[]
+  nice?: number            // -20 .. 19; missing means 0
 }
 
 export interface SharePayload {
@@ -74,6 +75,7 @@ export async function encodeShare(p: SharePayload): Promise<string> {
   const json: Record<string, unknown> = { v: 1, f: p.programs.map((x) => [x.name, x.source]) }
   if (Object.keys(p.options).length) json.o = p.options
   if (p.programs.some((x) => x.breakpoints.length)) json.b = p.programs.map((x) => x.breakpoints)
+  if (p.programs.some((x) => x.nice)) json.n = p.programs.map((x) => x.nice ?? 0)
   if (p.page) json.p = p.page
   if (p.active) json.a = p.active
   const bytes = new TextEncoder().encode(JSON.stringify(json))
@@ -100,6 +102,7 @@ export async function decodeShare(text: string, defaults: Record<string, unknown
   if (!raw || typeof raw !== 'object' || raw.v !== 1 || !Array.isArray(raw.f)) throw new Error('not a share link')
 
   const bps = Array.isArray(raw.b) ? raw.b : []
+  const nices = Array.isArray(raw.n) ? raw.n : []
   const names = new Set<string>()
   const programs: SharedProgram[] = []
   raw.f.slice(0, MAX_PROGRAMS).forEach((entry: unknown, i: number) => {
@@ -107,7 +110,10 @@ export async function decodeShare(text: string, defaults: Record<string, unknown
     const source = entry[1].slice(0, MAX_SOURCE)
     const name = uniqueName(typeof entry[0] === 'string' && entry[0].trim() ? entry[0].trim().slice(0, MAX_NAME) : `program${i + 1}.asm`, names)
     const lines = Array.isArray(bps[i]) ? (bps[i] as unknown[]).filter((n): n is number => Number.isInteger(n) && (n as number) > 0) : []
-    programs.push({ name, source, breakpoints: [...new Set(lines)].slice(0, 1000) })
+    const program: SharedProgram = { name, source, breakpoints: [...new Set(lines)].slice(0, 1000) }
+    const nice = nices[i]
+    if (Number.isInteger(nice) && nice !== 0 && nice >= -20 && nice <= 19) program.nice = nice
+    programs.push(program)
   })
   if (!programs.length) throw new Error('the link has no program')
 

@@ -560,6 +560,139 @@ def test_behaviour(sim, scratch, report, selected):
             errors.append("--break x:4 should be a usage error")
         report.check(name, errors)
 
+    # ---- schedulers
+    def spin(n, code):   # a CPU-bound process: n loop iterations (3 instructions each), then exit(code)
+        return prog(".text\nli t1, %d\nloop: addi t0, t0, 1\naddi t1, t1, -1\nbnez t1, loop\nli a0, %d\nli a7, 93\necall\n" % (n, code))
+    spins = [spin(300, 11), spin(300, 22), spin(300, 33)]
+
+    def switches(state):
+        return [e["pid"] for e in state["events"] if e["kind"] == "context-switch"]
+
+    def ends(state):   # pids in the order they exited
+        return [e["pid"] for e in state["events"] if e["kind"] == "exit"]
+
+    name = "scheduling/round-robin and first-come first-served"
+    if selected(name):
+        errors = []
+        rr, _ = simulate(sim, spins, ["--quantum", "100"], scratch)
+        if not rr or switches(rr)[:6] != [2, 3, 1, 2, 3, 1] or ends(rr) != [1, 2, 3]:
+            errors.append("rr: switches %s, exits %s" % (rr and switches(rr)[:8], rr and ends(rr)))
+        default, _ = simulate(sim, spins, ["--quantum", "100", "--sched", "rr"], scratch)
+        if default and rr and default["events"] != rr["events"]:
+            errors.append("--sched rr differs from the default")
+        fc, _ = simulate(sim, spins, ["--sched", "fcfs"], scratch)
+        procs = fc["processes"] if fc else []
+        # each one starts when the one before it exits (to within the cycle of the exit)
+        if not fc or switches(fc) != [2, 3] or ends(fc) != [1, 2, 3] or \
+                any(abs(procs[i + 1]["sched"]["firstRun"] - procs[i]["sched"]["end"]) > 2 for i in range(2)):
+            errors.append("fcfs: switches %s, exits %s, %s" % (fc and switches(fc), fc and ends(fc), [p.get("sched") for p in procs]))
+        if fc and fc["config"].get("scheduler") != "fcfs":
+            errors.append("config.scheduler = %s" % fc["config"].get("scheduler"))
+        report.check(name, errors)
+
+    name = "scheduling/priority runs the lowest nice value first"
+    if selected(name):
+        errors = []
+        st, _ = simulate(sim, spins, ["--sched", "priority", "--nice", "3:-5", "--nice", "1:4"], scratch)
+        if not st or ends(st) != [3, 2, 1] or st["processes"][2]["sched"]["firstRun"] != 0 or \
+                st["processes"][0]["sched"]["firstRun"] < st["processes"][1]["sched"]["end"] - 1:
+            errors.append("exits %s, %s" % (st and ends(st), st and [p["sched"] for p in st["processes"]]))
+        eq, _ = simulate(sim, spins, ["--sched", "priority"], scratch)
+        rr, _ = simulate(sim, spins, [], scratch)
+        if eq and rr and switches(eq) != switches(rr):
+            errors.append("equal nice values should share the CPU round-robin")
+        report.check(name, errors)
+
+    name = "scheduling/CFS shares the CPU by weight"
+    if selected(name):
+        errors = []
+        two = [spin(2000, 1), spin(2000, 2)]
+        for flags in ([], ["--single-cycle"]):
+            st, _ = simulate(sim, two, flags + ["--sched", "cfs", "--nice", "2:5"], scratch)
+            if not st:
+                errors.append("%s: no result" % flags)
+                continue
+            # when pid 1 (weight 1024) exits, pid 2 (nice 5, weight 335) should have had about 335/1024 of its CPU
+            exit1 = next(e["cycle"] for e in st["events"] if e["kind"] == "exit")
+            p1, p2 = st["processes"]
+            if ends(st) != [1, 2] or p2["sched"]["weight"] != 335 or p1["sched"]["weight"] != 1024:
+                errors.append("%s: exits %s, %s" % (flags, ends(st), [p["sched"] for p in st["processes"]]))
+            # vruntimes stay close while both run: pid 2 retired roughly 335/1024 as many instructions
+            ran2 = sum(1 for e in st["events"] if e["kind"] == "context-switch" and e["pid"] == 2 and e["cycle"] < exit1)
+            if ran2 < 5:
+                errors.append("%s: pid 2 ran only %d times before pid 1 exited" % (flags, ran2))
+        # the share itself, from a run cut off while both are alive
+        st, _ = simulate(sim, two, ["--single-cycle", "--sched", "cfs", "--nice", "2:5", "--max-cycles", "4000"], scratch)
+        if st:
+            i1, i2 = st["processes"][0]["instructions"], st["processes"][1]["instructions"]
+            share = i2 / float(i1 + i2)
+            if abs(share - 335.0 / 1359.0) > 0.03:
+                errors.append("pid 2 share %.3f, want about %.3f (%d / %d instructions)" % (share, 335.0 / 1359.0, i2, i1))
+            v1, v2 = st["processes"][0]["sched"]["vruntime"], st["processes"][1]["sched"]["vruntime"]
+            if abs(v1 - v2) > 100:
+                errors.append("vruntimes drift apart: %s %s" % (v1, v2))
+        # the schedule of CPU-bound processes is the same in both CPU models (slices count retired instructions)
+        a, _ = simulate(sim, spins, ["--sched", "cfs", "--nice", "1:3", "--nice", "3:-2"], scratch)
+        b, _ = simulate(sim, spins, ["--sched", "cfs", "--nice", "1:3", "--nice", "3:-2", "--single-cycle"], scratch)
+        if a and b and switches(a) != switches(b):
+            errors.append("pipelined and single-cycle schedules differ: %s / %s" % (switches(a)[:10], switches(b)[:10]))
+        report.check(name, errors)
+
+    name = "scheduling/sleep, wake and idle"
+    if selected(name):
+        errors = []
+        napper = prog(".text\nli s0, 3\nloop: li a0, 200\nli a7, 32\necall\naddi s0, s0, -1\nbnez s0, loop\nli a0, 7\nli a7, 93\necall\n")
+        st, _ = simulate(sim, [napper], [], scratch)
+        p = st["processes"][0] if st else {}
+        kinds = [e["kind"] for e in st["events"]] if st else []
+        if not st or p.get("exitCode") != 7 or st["stats"]["idleCycles"] != 600 or p["sched"]["sleepCycles"] != 600 or \
+                kinds.count("sleep") != 3 or kinds.count("wake") != 3 or kinds.count("idle") != 3 or st["stats"]["contextSwitches"]:
+            errors.append("alone: %s, idle %s, kinds %s" % (p.get("sched"), st and st["stats"]["idleCycles"], kinds))
+        # while one sleeps the other runs: no idle time, and the CPU-bound one is not slowed down by the sleeps
+        st, _ = simulate(sim, [napper, spin(600, 5)], [], scratch)
+        if not st or st["stats"]["idleCycles"] != 0 or [q["exitCode"] for q in st["processes"]] != [7, 5]:
+            errors.append("with a CPU-bound process: %s" % (st and (st["stats"]["idleCycles"], [q.get("exitCode") for q in st["processes"]])))
+        # sleep(0) yields: two yielding processes alternate on every call
+        yielder = prog(".text\nli s0, 4\nloop: li a0, 0\nli a7, 32\necall\naddi s0, s0, -1\nbnez s0, loop\nli a7, 10\necall\n")
+        st, _ = simulate(sim, [yielder, yielder], [], scratch)
+        if not st or switches(st)[:6] != [2, 1, 2, 1, 2, 1]:
+            errors.append("yield: switches %s" % (st and switches(st)))
+        # an interactive process gets the CPU back quickly under CFS, slowly under round-robin, last under FCFS
+        progs = [os.path.join(ROOT, "examples", "processes", n) for n in ("cruncher.asm", "interactive.asm")]
+        waits = {}
+        for pol in ("rr", "fcfs", "cfs"):
+            st, _ = simulate(sim, progs, ["--sched", pol], scratch)
+            waits[pol] = st["processes"][1]["sched"]["waitCycles"] if st else None
+            if st and [q["exitCode"] for q in st["processes"]] != [104, 0]:
+                errors.append("%s: exit codes %s" % (pol, [q["exitCode"] for q in st["processes"]]))
+        if None in waits.values() or not waits["cfs"] < waits["rr"] < waits["fcfs"]:
+            errors.append("interactive waiting times %s" % waits)
+        report.check(name, errors)
+
+    name = "scheduling/results do not depend on the scheduler"
+    if selected(name):
+        errors = []
+        progs = [os.path.join(ROOT, "examples", "processes", n) for n in ("counter.asm", "summer.asm", "cruncher.asm", "interactive.asm")]
+        want = None
+        for pol in ("rr", "fcfs", "priority", "cfs"):
+            for flags in ([], ["--single-cycle"], ["--vm", "--frames", "4"]):
+                st, _ = simulate(sim, progs, flags + ["--sched", pol, "--nice", "2:3", "--nice", "4:-4"], scratch)
+                got = st and [(q["exitCode"], q["console"], q["registers"]) for q in st["processes"]]
+                if want is None:
+                    want = got
+                elif got != want:
+                    errors.append("%s %s differs" % (pol, flags))
+        report.check(name, errors)
+
+    name = "scheduling/bad options are usage errors"
+    if selected(name):
+        errors = []
+        for bad in (["--sched", "lottery"], ["--nice", "1:20"], ["--nice", "0:1"], ["--nice", "2"], ["--nice", "1:x"]):
+            r = subprocess.run([sim] + bad + [spins[0]], capture_output=True, text=True)
+            if r.returncode != 2:
+                errors.append("%s: exit %d" % (bad, r.returncode))
+        report.check(name, errors)
+
     name = "behaviour/trace reports memory accesses and predictor updates"
     if selected(name):
         trace = os.path.join(scratch, "trace2.jsonl")

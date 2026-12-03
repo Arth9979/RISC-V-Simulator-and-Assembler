@@ -4,7 +4,7 @@
 //     node --experimental-strip-types tests/test_share.mjs   (Node 22.6+; it loads the TypeScript module directly)
 import { changedOptions, decodeShare, encodeShare, uniqueName } from "../web/src/share.ts";
 
-const defaults = { model: "pipelined", forwarding: true, frames: 16, quantum: 100 };
+const defaults = { model: "pipelined", forwarding: true, frames: 16, quantum: 100, scheduler: "rr" };
 let passed = 0, failed = 0;
 async function check(name, fn) {
   try {
@@ -24,9 +24,9 @@ const b64 = (s) => Buffer.from(s).toString("base64url");
 const payload = {
   programs: [
     { name: "counter.asm", source: ".text\nli a0, 1   # ünïcödé ✓\nli a7, 10\necall\n", breakpoints: [2, 3] },
-    { name: "summer.asm", source: ".text\n" + "addi t0, t0, 1\n".repeat(2000), breakpoints: [] },
+    { name: "summer.asm", source: ".text\n" + "addi t0, t0, 1\n".repeat(2000), breakpoints: [], nice: -5 },
   ],
-  options: { quantum: 50, forwarding: false },
+  options: { quantum: 50, forwarding: false, scheduler: "cfs" },
   page: "processes",
   active: 1,
 };
@@ -63,6 +63,11 @@ await check("at most 8 programs; bad breakpoints and pages are dropped", async (
   const back = await decodeShare("j" + b64(json), defaults);
   return back.programs.length === 8 && JSON.stringify(back.programs[0].breakpoints) === "[1,4]" && !back.page && !back.active
     ? "" : JSON.stringify(back).slice(0, 300);
+});
+await check("nice values: kept when valid, dropped otherwise", async () => {
+  const json = JSON.stringify({ v: 1, f: [["a", ""], ["b", ""], ["c", ""], ["d", ""], ["e", ""]], n: [19, -20, 20, 2.5, "3"] });
+  const back = (await decodeShare("j" + b64(json), defaults)).programs.map((p) => p.nice ?? null);
+  return JSON.stringify(back) === "[19,-20,null,null,null]" ? "" : JSON.stringify(back);
 });
 await check("damaged links are rejected", async () => {
   const good = await encodeShare(payload);
