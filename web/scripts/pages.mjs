@@ -5,16 +5,17 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const PAGES = [
-  ['', 'RISC-V Simulator: RV32IM pipeline and virtual memory in the browser',
-    'Write RISC-V assembly and inspect 5-stage pipeline hazards and demand paging, running the same C++17 core via WebAssembly in your browser.'],
+  ['', 'RISC-V Simulator: RV32IM pipeline, caches, virtual memory and scheduling in the browser',
+    'Write RISC-V assembly and watch it run: 5-stage pipeline hazards, the datapath, caches, demand paging and six process schedulers, from the same C++17 core compiled to WebAssembly.'],
   ['docs/', 'Overview · Docs', 'How the RISC-V assembler and simulator fit together, and where to start.'],
   ['docs/assembly/', 'Assembly language · Docs', 'Instructions, pseudo-instructions, operands and directives accepted by rvasm.'],
-  ['docs/pipeline/', 'CPU and pipeline · Docs', 'The 5-stage pipeline: forwarding, stalls, branch prediction, precise traps and the single-cycle model.'],
+  ['docs/pipeline/', 'CPU and pipeline · Docs', 'The 5-stage pipeline and its datapath: forwarding, stalls, branch prediction, precise traps and the single-cycle model.'],
   ['docs/caches/', 'Caches · Docs', 'Instruction and data caches: sets, ways, replacement, write policies and what a miss costs.'],
-  ['docs/virtual-memory/', 'Virtual memory · Docs', 'Demand paging, the TLB, replacement policies, system calls and processes.'],
+  ['docs/virtual-memory/', 'Virtual memory · Docs', 'Demand paging, the TLB, replacement policies and the address space.'],
+  ['docs/processes/', 'Processes and scheduling · Docs', 'Several programs at once, sleep, nice values and six schedulers: round-robin, FCFS, priority, MLFQ, CFS and EEVDF.'],
   ['docs/mc-format/', '.mc machine format · Docs', 'The .mc machine-code listing written by rvasm and read by rvsim.'],
   ['docs/cli/', 'CLI reference · Docs', 'Every option of rvasm, rvsim and vmsim, with exit codes and JSON output.'],
-  ['examples/', 'Examples', 'Example RISC-V programs for pipeline hazards, branch prediction, virtual memory and system calls.'],
+  ['examples/', 'Examples', 'Example RISC-V programs for pipeline hazards, branch prediction, caches, virtual memory, system calls and scheduling.'],
   ['about/', 'About', 'Architecture of the simulator (C++ core, WebAssembly, Web Worker, React) and how it is verified.'],
 ]
 

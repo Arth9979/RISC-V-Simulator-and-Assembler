@@ -25,7 +25,7 @@ interface Props {
   onScheduler: (s: Scheduler) => void
 }
 
-interface Segment { pid: number; from: number; to: number }   // pid 0: the CPU idled
+export interface Segment { pid: number; from: number; to: number }   // pid 0: the CPU idled
 
 /**
  * Who had the CPU when. `first` runs from cycle 0; every context-switch event (logged with the incoming pid)
@@ -52,7 +52,7 @@ export function schedule(events: SimEvent[], cycles: number, first = 1): Segment
 }
 
 /** When each process slept: from its sleep event to its wake-up (or now). */
-function sleeps(events: SimEvent[], cycles: number): Segment[] {
+export function sleeps(events: SimEvent[], cycles: number): Segment[] {
   const out: Segment[] = []
   const since = new Map<number, number>()
   for (const e of events) {
