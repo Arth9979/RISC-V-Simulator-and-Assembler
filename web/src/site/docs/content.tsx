@@ -2,6 +2,9 @@
 import type { ComponentType } from 'react'
 import { CodeBlock } from '../ui'
 import { href } from '../links'
+import { CacheDemo } from '../demos/CacheDemo'
+import { DatapathDemo, PipelineDemo } from '../demos/PipelineDemo'
+import { SchedulerDemo } from '../demos/SchedulerDemo'
 import { C, Callout, H2, H3, Table, Try } from './parts'
 
 export interface DocPage {
@@ -67,7 +70,8 @@ $ rvsim sum.asm --vm --frames 4 --policy clock`} />
         <li><a href={href('docs/assembly/')}>Assembly language</a>: instructions, pseudo-instructions, directives and system calls.</li>
         <li><a href={href('docs/pipeline/')}>CPU and pipeline</a>: forwarding, stalls, branch prediction and traps.</li>
         <li><a href={href('docs/caches/')}>Caches</a>: sets, ways, replacement and write policies, and miss costs.</li>
-        <li><a href={href('docs/virtual-memory/')}>Virtual memory</a>: paging, the TLB, replacement policies and processes.</li>
+        <li><a href={href('docs/virtual-memory/')}>Virtual memory</a>: paging, the TLB, replacement policies and the address space.</li>
+        <li><a href={href('docs/processes/')}>Processes and scheduling</a>: sleeping, nice values and six schedulers.</li>
         <li><a href={href('docs/mc-format/')}>.mc machine format</a> and the <a href={href('docs/cli/')}>CLI reference</a>.</li>
       </ul>
 
@@ -176,6 +180,7 @@ function Pipeline() {
         (the default) and a single-cycle CPU (<C>--single-cycle</C>).
       </p>
       <Try example="hazards">Step through every hazard</Try>
+      <PipelineDemo />
 
       <H2 id="stages">The five stages</H2>
       <Table head={['Stage', 'Work']} rows={[
@@ -252,9 +257,9 @@ sw   t5, 0(s0)      # no stall: MEM/WB -> MEM`} />
         The simulator's <strong>Datapath</strong> page draws this pipeline with its four pipeline registers, the forwarding
         and hazard units, and every multiplexer, and shows what each wire carries in the current cycle. Hover a wire or
         block for its value, or click it to pin it in the inspector; unconnected parts dim. <C>--trace</C> reports the
-        same signals for every cycle on the command line.
+        same signals for every cycle on the command line. Below, the hazards example runs live.
       </p>
-      <Try example="hazards">Open the datapath</Try>
+      <DatapathDemo />
 
       <H2 id="single-cycle">Single-cycle CPU</H2>
       <p>
@@ -274,7 +279,7 @@ function Caches() {
         memory access takes one cycle. Turned on, a hit still takes one cycle, and a miss freezes the pipeline while the
         block comes from memory.
       </p>
-      <Try example="cache">Try the locality example</Try>
+      <CacheDemo />
 
       <H2 id="organisation">Organisation</H2>
       <p>
@@ -406,6 +411,32 @@ function VirtualMemory() {
 
       <H2 id="processes">Processes</H2>
       <p>
+        Several programs can run at once as processes, each in its own address space. How they share the CPU, and the
+        schedulers to choose from, are on <a href={href('docs/processes/')}>Processes and scheduling</a>.
+      </p>
+
+      <H2 id="limits">Limits</H2>
+      <ul>
+        <li>Single-level page tables; no copy-on-write, shared memory or memory-mapped files; one hardware thread.</li>
+        <li>Page tables live in the simulator, so a TLB miss is a fixed delay rather than real memory accesses.</li>
+        <li>A fault service blocks the CPU; disk I/O does not overlap with another process.</li>
+        <li>The heap starts at the first page boundary after the data, so where <C>sbrk</C> places it depends on the page size.</li>
+      </ul>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- processes and scheduling
+function Processes() {
+  return (
+    <>
+      <p>
+        Each program runs as a process with its own address space. Processes can sleep, and a scheduler decides which
+        one has the CPU. Six policies are built in, from round-robin to the EEVDF scheduler Linux has used since 6.6.
+      </p>
+
+      <H2 id="processes">Several programs at once</H2>
+      <p>
         Several programs on the command line run as processes, each with its own address space, sharing the CPU under a
         scheduler (<C>--sched</C>, round-robin by default). The time slice (<C>--quantum</C>, 100 by default) counts retired
         instructions, which keeps the schedule independent of pipeline timing; that is what makes the Optimal policy's
@@ -430,7 +461,7 @@ pid 2 (summer.asm): exit, exit code 0, 1007 instructions
         <C> --switch-cycles</C>; on ideal memory only the pipeline refill.
       </p>
 
-      <H3 id="scheduling">Scheduling</H3>
+      <H2 id="scheduling">Scheduling</H2>
       <Table head={['--sched', 'Policy', 'Picks', 'Preempts']} rows={[
         [<C>rr</C>, 'Round-robin', 'the front of the ready queue', <>after <C>--quantum</C> instructions; the process goes to the back</>],
         [<C>fcfs</C>, 'First-come, first-served', 'the front of the ready queue', 'never: a process runs until it exits or sleeps'],
@@ -439,6 +470,7 @@ pid 2 (summer.asm): exit, exit code 0, 1007 instructions
         [<C>mlfq</C>, 'Multi-level feedback queue', 'the front of the highest non-empty queue', <>when a process in a higher queue is ready; within a queue after its slice</>],
         [<C>eevdf</C>, 'Earliest Eligible Virtual Deadline First', 'the earliest virtual deadline among processes owed CPU time', <>when the running process reaches its deadline, or a waking one would be picked</>],
       ]} />
+      <SchedulerDemo />
       <p>
         <C>--nice PID:N</C> sets a process's nice value, from -20 (favoured) to 19, for the priority, CFS and EEVDF policies. CFS is
         the scheduler Linux used from 2.6.23 to 6.5: a process's virtual runtime grows by 1024 / weight per instruction,
@@ -489,15 +521,7 @@ pid 2 (interactive.asm): exit, exit code 0, 71 instructions
         process's waiting, response and turnaround time, for CFS and EEVDF the virtual runtime and fair share (with lag and deadline for EEVDF), for MLFQ the queue,
         which process runs next, and when each one slept and when the CPU idled.
       </p>
-      <Try example="scheduling">Try Interactive vs CPU-bound</Try>
-
-      <H2 id="limits">Limits</H2>
-      <ul>
-        <li>Single-level page tables; no copy-on-write, shared memory or memory-mapped files; one hardware thread.</li>
-        <li>Page tables live in the simulator, so a TLB miss is a fixed delay rather than real memory accesses.</li>
-        <li>A fault service blocks the CPU; disk I/O does not overlap with another process.</li>
-        <li>The heap starts at the first page boundary after the data, so where <C>sbrk</C> places it depends on the page size.</li>
-      </ul>
+      <Try example="scheduling">Open Interactive vs CPU-bound in the simulator</Try>
     </>
   )
 }
@@ -565,7 +589,7 @@ function Cli() {
       ]} />
       <H3 id="rvsim-processes">Processes</H3>
       <Table head={['Option', 'Default', 'Meaning']} rows={[
-        [<C>--sched P</C>, <C>rr</C>, <><C>rr</C>, <C>fcfs</C>, <C>priority</C>, <C>cfs</C>, <C>mlfq</C> or <C>eevdf</C>. See <a href={href('docs/virtual-memory/') + '#scheduling'}>Scheduling</a>.</>],
+        [<C>--sched P</C>, <C>rr</C>, <><C>rr</C>, <C>fcfs</C>, <C>priority</C>, <C>cfs</C>, <C>mlfq</C> or <C>eevdf</C>. See <a href={href('docs/processes/') + '#scheduling'}>Scheduling</a>.</>],
         [<C>--quantum N</C>, '100', 'Retired instructions per time slice; the target latency for cfs.'],
         [<C>--nice PID:N</C>, '0', 'Nice value of a process, -20 to 19, for priority, cfs and eevdf. Repeatable.'],
       ]} />
@@ -647,7 +671,8 @@ export const DOCS: DocPage[] = [
   { slug: 'assembly/', title: 'Assembly language', summary: 'Instructions, pseudo-instructions, directives and system calls.', Body: Assembly },
   { slug: 'pipeline/', title: 'CPU and pipeline', summary: 'Forwarding, stalls, branch prediction and precise traps.', Body: Pipeline },
   { slug: 'caches/', title: 'Caches', summary: 'Sets, ways, replacement, write policies and what a miss costs.', Body: Caches },
-  { slug: 'virtual-memory/', title: 'Virtual memory', summary: 'Demand paging, the TLB, replacement policies and processes.', Body: VirtualMemory },
+  { slug: 'virtual-memory/', title: 'Virtual memory', summary: 'Demand paging, the TLB, replacement policies and the address space.', Body: VirtualMemory },
+  { slug: 'processes/', title: 'Processes and scheduling', summary: 'Several programs at once, sleeping, and six schedulers from round-robin to EEVDF.', Body: Processes },
   { slug: 'mc-format/', title: '.mc machine format', summary: 'The listing rvasm writes and rvsim reads.', Body: McFormat },
   { slug: 'cli/', title: 'CLI reference', summary: 'Every option of rvasm, rvsim and vmsim.', Body: Cli },
 ]
