@@ -39,7 +39,8 @@ CPU
   --predictor static|1bit|2bit    branch predictor (default 2bit)
   --btb N                         branch target buffer entries (default 16)
   --max-cycles N                  stop after N cycles (default 10000000; exit code 3)
-  --break ADDR                    pause when the instruction at ADDR is fetched (repeatable)
+  --break [PID:]ADDR              pause when the instruction at ADDR is fetched (repeatable); with PID,
+                                  only in that process (every process's code starts at 0)
 Memory (same address space in every mode; --vm adds paging)
   --vm                            demand paging with the options below
   --page-size N  --frames N  --tlb N  --policy fifo|lru|clock|opt  --tlb-policy fifo|lru  --tlb-flush
@@ -79,7 +80,7 @@ int main(int argc, char **argv) {
     std::string jsonPath, tracePath;
     std::vector<rv::MemoryRange> ranges;
     bool quiet = false;
-    std::vector<uint32_t> breakpoints;
+    std::vector<rv::Breakpoint> breakpoints;
 
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -108,7 +109,17 @@ int main(int argc, char **argv) {
         }
         else if (a == "--btb") { value(n); cfg.btbEntries = static_cast<unsigned>(n); }
         else if (a == "--max-cycles") { value(n); cfg.maxCycles = n; }
-        else if (a == "--break") { value(n); breakpoints.push_back(static_cast<uint32_t>(n)); }
+        else if (a == "--break") {
+            std::string b = text();
+            size_t colon = b.find(':');
+            uint64_t pid = 0, pc = 0;
+            if ((colon != std::string::npos && (!parseU64(b.substr(0, colon), pid) || pid > 0x7FFFFFFF)) ||
+                !parseU64(colon == std::string::npos ? b : b.substr(colon + 1), pc) || pc > 0xFFFFFFFFull) {
+                std::cerr << "rvsim: --break expects [PID:]ADDR\n";
+                return 2;
+            }
+            breakpoints.push_back({static_cast<int>(pid), static_cast<uint32_t>(pc)});
+        }
         else if (a == "--icache" || a == "--dcache" || a == "--cache") {
             rv::CacheConfig c;
             if (!parseCache(text(), c)) { std::cerr << "rvsim: " << a << " expects SIZE[:BLOCK[:WAYS]]\n"; return 2; }

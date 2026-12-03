@@ -82,13 +82,15 @@ export const EXAMPLES: Example[] = Object.entries(files)
   })
   .sort((a, b) => (ORDER.indexOf(a.id) + 1 || 99) - (ORDER.indexOf(b.id) + 1 || 99))
 
-// Several programs running as processes; the browser runs one program at a time, so these are CLI examples.
+// Several programs running as processes, one per editor tab in the simulator (?example=processes).
 export const PROCESS_EXAMPLE = {
+  id: 'processes',
   title: 'Two processes',
   summary: 'Two programs at the same virtual addresses, each with its own pages, scheduled round-robin every 50 instructions.',
   topics: ['Multi-process', 'Virtual memory'] as Topic[],
   command: 'rvsim examples/processes/counter.asm examples/processes/summer.asm --vm --frames 4 --quantum 50',
   files: Object.entries(processFiles).map(([path, source]) => ({ name: `${fileId(path)}.asm`, source })),
+  options: { virtualMemory: true, frames: 4, quantum: 50 } as Partial<Options>,
 }
 
 /** Command-line flags equivalent to an example's recommended options (for display). */

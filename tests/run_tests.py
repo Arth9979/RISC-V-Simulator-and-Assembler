@@ -542,6 +542,24 @@ def test_behaviour(sim, scratch, report, selected):
                 errors.append("single-cycle: x5=%d at the breakpoint, want 3" % regs[5])
         report.check(name, errors)
 
+    name = "behaviour/breakpoints can name a process"
+    if selected(name):
+        # both processes run the same code from address 0; "2:0x4" must ignore pid 1
+        a, b = prog(".text\nli a0, 5\nli a7, 10\necall\n"), prog(".text\nli a0, 6\nli a7, 10\necall\n")
+        errors = []
+        for flags in ([], ["--single-cycle"]):
+            for bp, stopped in (("2:0x4", 2), ("1:0x4", 1), ("0x4", 1)):
+                state, r = simulate(sim, [a, b], flags + ["--break", bp], scratch)
+                procs = state["processes"] if state else []
+                running = [p["pid"] for p in procs if p["state"] != "terminated"]
+                if not state or state["status"] != "breakpoint" or running[:1] != [stopped] or \
+                        (stopped == 2 and procs[0]["state"] != "terminated"):
+                    errors.append("%s --break %s: status %s, live %s" % (flags, bp, state and state["status"], running))
+        r = subprocess.run([sim, "--break", "x:4", a], capture_output=True, text=True)
+        if r.returncode != 2:
+            errors.append("--break x:4 should be a usage error")
+        report.check(name, errors)
+
     name = "behaviour/trace reports memory accesses and predictor updates"
     if selected(name):
         trace = os.path.join(scratch, "trace2.jsonl")

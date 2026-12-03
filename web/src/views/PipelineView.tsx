@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowRightToLine, Cpu } from 'lucide-react'
 import { ABI, formatWord, hex, shortHex, type Radix } from '../format'
 import { STAGES, type Cycle, type ProcessState, type Region, type StageName } from '../sim/types'
 import { Button, cn, EmptyState, Pill, Section, Segmented } from '../ui/primitives'
-import { EVENT_TONE, STAGE_TONE, TONE, type Tone } from '../ui/semantics'
+import { EVENT_TONE, pidTone, STAGE_TONE, TONE, type Tone } from '../ui/semantics'
 import { Split } from '../ui/Split'
 import { COMPACT, useMedia } from '../ui/useMedia'
 
@@ -19,9 +19,10 @@ interface Props {
   radix: Radix
   onRadix: (r: Radix) => void
   onShowAddress: (addr: number) => void
+  picker?: ReactNode            // which process's registers (when there are several)
 }
 
-export function PipelineView({ cycle, history, singleCycle, proc, regions, radix, onRadix, onShowAddress }: Props) {
+export function PipelineView({ cycle, history, singleCycle, proc, regions, radix, onRadix, onShowAddress, picker }: Props) {
   const compact = useMedia(COMPACT)
   const stages = (
     <Section title={singleCycle ? 'Single-cycle CPU' : 'Stages'} className="h-full"
@@ -38,8 +39,8 @@ export function PipelineView({ cycle, history, singleCycle, proc, regions, radix
   )
   const registers = (
     <Section title="Registers" className="h-full"
-             actions={<Segmented label="Register format" value={radix} onChange={onRadix}
-                                 options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} />}>
+             actions={<div className="flex items-center gap-2">{picker}<Segmented label="Register format" value={radix} onChange={onRadix}
+                                 options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} /></div>}>
       {proc ? <Registers registers={proc.registers} pc={proc.pc} radix={radix} cycle={cycle?.cycle ?? 0} regions={regions} onShowAddress={onShowAddress} />
         : <p className="p-3 text-xs text-fg-3">Registers appear once the program starts.</p>}
     </Section>
@@ -160,7 +161,7 @@ const COL_W = 34
 const LABEL_W = 210
 const HEADER_H = 24
 
-interface Row { seq: number; text: string; cells: { col: number; st: StageName; squashed: boolean; held: boolean }[] }
+interface Row { seq: number; pid: number; text: string; cells: { col: number; st: StageName; squashed: boolean; held: boolean }[] }
 
 export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; labelWidth?: number }) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -172,12 +173,13 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
         const s = c.stages[st]
         if (!s.valid || s.seq === undefined) continue
         let r = bySeq.get(s.seq)
-        if (!r) bySeq.set(s.seq, (r = { seq: s.seq, text: s.text ?? s.trap ?? '', cells: [] }))
+        if (!r) bySeq.set(s.seq, (r = { seq: s.seq, pid: c.pid, text: s.text ?? s.trap ?? '', cells: [] }))
         r.cells.push({ col, st, squashed: c.flushed && (st === 'IF' || st === 'ID'), held: st === 'ID' && c.stalled })
       }
     })
     return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
   }, [history])
+  const multi = useMemo(() => rows.some((r) => r.pid !== rows[0].pid), [rows])
 
   const rowsV = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => ROW_H, overscan: 10 })
   const colsV = useVirtualizer({ horizontal: true, count: history.length, getScrollElement: () => scroller.current, estimateSize: () => COL_W, overscan: 8 })
@@ -240,6 +242,7 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
             return (
               <div key={r.seq} className="absolute left-0" style={{ top: HEADER_H + v.start, height: ROW_H, width }}>
                 <div className="sticky left-0 z-10 flex h-full items-center border-r border-line-subtle bg-surface px-3" style={{ width: labelWidth }}>
+                  {multi && <span className={cn('num mr-1.5 shrink-0 text-[10px] font-semibold', TONE[pidTone(r.pid)].text)}>P{r.pid}</span>}
                   <code className="truncate text-2xs text-fg-2" title={r.text}>{r.text}</code>
                 </div>
                 {r.cells.map((c) => {

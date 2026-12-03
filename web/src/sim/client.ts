@@ -54,8 +54,12 @@ export class SimulatorClient {
   memory(pid: number, addr: number, words: number) {
     return this.call<number[], 'memory'>('memory', { pid, addr, words })
   }
-  setBreakpoints(pcs: number[]) {
-    return this.call<null, 'breakpoints'>('breakpoints', { pcs })
+  /** Each breakpoint is an address in one process (pid 0: any process). */
+  setBreakpoints(bps: { pid: number; pc: number }[]) {
+    return this.call<null, 'breakpoints'>('breakpoints', { pids: bps.map((b) => b.pid), pcs: bps.map((b) => b.pc) })
+  }
+  events(from: number, max = 20000) {
+    return this.call<Snapshot['events'], 'events'>('events', { from, max })
   }
   listing(pid: number) {
     return this.call<Listing, 'listing'>('listing', { pid })

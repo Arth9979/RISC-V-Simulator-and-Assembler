@@ -114,6 +114,14 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
         </div>
       </Group>
 
+      <Group title="Processes">
+        <p className="pb-1 text-2xs leading-4 text-fg-3">Each editor tab runs as a process; they take turns round-robin.</p>
+        <Row label="Time slice" hint="instructions per turn"><NumberInput value={draft.quantum} min={1} max={1e7} onChange={(v) => set('quantum', v)} /></Row>
+        <Row label="Context switch" hint={draft.virtualMemory ? 'cycles' : 'cycles, with virtual memory on'}>
+          <NumberInput value={draft.switchCycles} min={0} max={1e6} onChange={(v) => set('switchCycles', v)} />
+        </Row>
+      </Group>
+
       <Collapsible.Root className="group border-b border-line">
         <Collapsible.Trigger className="flex h-10 w-full items-center gap-1.5 px-4 text-xs font-medium text-fg-2 hover:text-fg">
           <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
@@ -123,8 +131,6 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
           <Row label="Page fault service" hint="cycles"><NumberInput value={draft.faultCycles} min={0} max={1e6} onChange={(v) => set('faultCycles', v)} /></Row>
           <Row label="Dirty write-back" hint="extra cycles"><NumberInput value={draft.writebackCycles} min={0} max={1e6} onChange={(v) => set('writebackCycles', v)} /></Row>
           <Row label="Page-table walk" hint="cycles per TLB miss"><NumberInput value={draft.walkCycles} min={0} max={1e5} onChange={(v) => set('walkCycles', v)} /></Row>
-          <Row label="Context switch" hint="cycles"><NumberInput value={draft.switchCycles} min={0} max={1e6} onChange={(v) => set('switchCycles', v)} /></Row>
-          <Row label="Time slice" hint="instructions"><NumberInput value={draft.quantum} min={1} max={1e7} onChange={(v) => set('quantum', v)} /></Row>
           <Row label="Stack size" hint="bytes"><NumberInput value={draft.stackBytes} min={256} max={1 << 24} onChange={(v) => set('stackBytes', v)} /></Row>
           <Row label="Heap limit" hint="bytes"><NumberInput value={draft.heapMaxBytes} min={0} max={1 << 26} onChange={(v) => set('heapMaxBytes', v)} /></Row>
         </Collapsible.Content>
