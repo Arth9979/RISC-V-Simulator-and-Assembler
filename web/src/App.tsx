@@ -4,13 +4,14 @@ import {
   Pause, Play, Plus, RotateCcw, Settings, Share2, StepForward, Sun, Terminal, X,
 } from 'lucide-react'
 import { Editor, type EditorApi } from './editor/Editor'
-import { EXAMPLES, PROCESS_EXAMPLE } from './examples'
+import { EXAMPLES, PROCESS_EXAMPLE, PROCESS_EXAMPLES, processExample } from './examples'
 import type { Radix } from './format'
 import { changedOptions, decodeShare, encodeShare, FRAGMENT, MAX_PROGRAMS, uniqueName } from './share'
 import { SimulatorClient } from './sim/client'
+import { schedulerInfo } from './sim/schedulers'
 import {
   DEFAULT_OPTIONS, STAGES,
-  type Cycle, type Diagnostic, type Listing, type Options, type ProcessState, type SimEvent, type Snapshot, type StageName, type Status,
+  type Cycle, type Diagnostic, type Listing, type Options, type ProcessState, type Scheduler, type SimEvent, type Snapshot, type StageName, type Status,
 } from './sim/types'
 import { PipelineView } from './views/PipelineView'
 import { DatapathView } from './views/DatapathView'
@@ -62,12 +63,14 @@ interface ProgramFile {
   source: string
   saved: string           // the text last opened or saved: edits since then would be lost by replacing it
   breakpoints: number[]   // editor line numbers
+  nice: number            // -20 .. 19: its priority under the priority and CFS schedulers
 }
 interface Workspace { files: ProgramFile[]; active: number }
 
 let nextFileId = 0
-const makeFile = (name: string, source: string, breakpoints: number[] = []): ProgramFile =>
-  ({ id: `f${++nextFileId}`, name, source, saved: source, breakpoints })
+const makeFile = (name: string, source: string, breakpoints: number[] = [], nice = 0): ProgramFile =>
+  ({ id: `f${++nextFileId}`, name, source, saved: source, breakpoints, nice: clampNice(nice) })
+export const clampNice = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.min(19, Math.max(-20, Math.round(n))) : 0)
 const edited = (f: ProgramFile) => f.source !== f.saved && f.source.trim() !== ''
 
 const NEW_PROGRAM = `# A process of its own: same virtual addresses as the others, separate pages.
@@ -86,7 +89,7 @@ function initialWorkspace(): Workspace {
   const files = (Array.isArray(stored?.files) ? stored.files : [])
     .filter((f) => typeof f?.name === 'string' && typeof f.source === 'string')
     .slice(0, MAX_PROGRAMS)
-    .map((f) => ({ ...makeFile(f.name!, f.source!, Array.isArray(f.breakpoints) ? f.breakpoints : []), saved: typeof f.saved === 'string' ? f.saved : f.source! }))
+    .map((f) => ({ ...makeFile(f.name!, f.source!, Array.isArray(f.breakpoints) ? f.breakpoints : [], f.nice), saved: typeof f.saved === 'string' ? f.saved : f.source! }))
   if (files.length) return { files, active: Math.min(Math.max(stored?.active ?? 0, 0), files.length - 1) }
   // earlier versions kept a single program under these keys
   const source = readStorage('rvsim.source') ?? EXAMPLES[0]?.source ?? '.text\n'
@@ -177,7 +180,7 @@ export default function App() {
   const { files } = ws
   const file = files[ws.active] ?? files[0]
   const multi = files.length > 1
-  const key = JSON.stringify([files.map((f) => [f.name, f.source]), options])
+  const key = JSON.stringify([files.map((f) => [f.name, f.source, f.nice]), options])
   const loaded = loadedKey.current === key
   const status: Status | null = loaded && snapshot ? snapshot.state.status : null
   const lastCycle = loaded && history.length ? history[history.length - 1] : null
@@ -189,7 +192,7 @@ export default function App() {
     writeStorage(STORAGE_THEME, theme)
   }, [theme])
   useEffect(() => writeStorage(STORAGE_SIDEBAR, sidebar), [sidebar])
-  useEffect(() => writeStorage(STORAGE_FILES, JSON.stringify({ files: files.map((f) => ({ name: f.name, source: f.source, saved: f.saved, breakpoints: f.breakpoints })), active: ws.active })), [files, ws.active])
+  useEffect(() => writeStorage(STORAGE_FILES, JSON.stringify({ files: files.map((f) => ({ name: f.name, source: f.source, saved: f.saved, breakpoints: f.breakpoints, nice: f.nice })), active: ws.active })), [files, ws.active])
   useEffect(() => writeStorage(STORAGE_OPTIONS, JSON.stringify(options)), [options])
   useEffect(() => {
     client.onProgress = setProgress
@@ -264,10 +267,10 @@ export default function App() {
   }, [client])
 
   const load = useCallback(async (opts: Options, force = false) => {
-    const k = JSON.stringify([files.map((f) => [f.name, f.source]), opts])
+    const k = JSON.stringify([files.map((f) => [f.name, f.source, f.nice]), opts])
     if (!force && loadedKey.current === k) return true
     setError(null)
-    const r = await client.load(files.map((f) => f.source), files.map((f) => f.name), opts)
+    const r = await client.load(files.map((f) => f.source), files.map((f) => f.name), files.map((f) => f.nice), opts)
     if (!r.ok) {
       loadedKey.current = null
       const general = r.errors.filter((e) => e.line === 0).map((e) => e.message)
@@ -338,6 +341,18 @@ export default function App() {
     if (busy === 'running') client.pause()
   }
   const reset = () => guard(async () => { if (busy === 'idle') await load(options, true) })
+
+  // Changing the scheduler or a nice value after a finished run runs the programs again, so policies can be
+  // compared with one click. The run starts once the change has rendered (run() reads the new state).
+  const rerun = useRef(false)
+  const rerunIfFinished = () => { rerun.current = status === 'finished' && busy === 'idle' }
+  useEffect(() => {
+    if (!rerun.current) return
+    rerun.current = false
+    run()
+    // only when the programs or options change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
   const applyOptions = (o: Options) => {
     setOptions(o)
     guard(async () => { await load(o, true) })
@@ -351,10 +366,10 @@ export default function App() {
   }
 
   /** Replace every tab (an example with several processes, a share link, ?example=). */
-  const replaceAll = (programs: { name: string; source: string; breakpoints?: number[] }[], opts?: Options, active = 0, open?: Page) => {
+  const replaceAll = (programs: { name: string; source: string; breakpoints?: number[]; nice?: number }[], opts?: Options, active = 0, open?: Page) => {
     const run = () => {
       const taken = new Set<string>()
-      setWs({ files: programs.map((p) => makeFile(uniqueName(p.name, taken), p.source, p.breakpoints)), active })
+      setWs({ files: programs.map((p) => makeFile(uniqueName(p.name, taken), p.source, p.breakpoints, p.nice)), active })
       if (opts) setOptions(opts)
       if (open) goTo(open)
       if (sidebar === 'closed' && !compact) setSidebar('code')
@@ -399,14 +414,17 @@ export default function App() {
   }
 
   const openExample = (id: string) => {
-    if (id === PROCESS_EXAMPLE.id) replaceAll(PROCESS_EXAMPLE.files)
+    const px = processExample(id)
+    if (px) replaceAll(px.files, { ...options, ...px.options }, 0, 'processes')
     else {
       const ex = EXAMPLES.find((x) => x.id === id)
       if (ex) replaceActive(`${ex.id}.asm`, ex.source)
     }
   }
-  const openProcessExample = () =>
-    replaceAll(PROCESS_EXAMPLE.files, { ...options, ...PROCESS_EXAMPLE.options }, 0, 'processes')
+  const openProcessExample = (id = PROCESS_EXAMPLE.id) => {
+    const px = processExample(id) ?? PROCESS_EXAMPLE
+    replaceAll(px.files, { ...options, ...px.options }, 0, 'processes')
+  }
 
   // Links into the app: /app/?example=<id> (from the website) and #s=... (share links). Share links can
   // also arrive while the app is open, when one is pasted into the address bar.
@@ -416,7 +434,8 @@ export default function App() {
     const id = params.get('example')
     if (id) {
       window.history.replaceState(null, '', window.location.pathname + window.location.hash)
-      if (id === PROCESS_EXAMPLE.id) replaceAll(PROCESS_EXAMPLE.files, { ...DEFAULT_OPTIONS, ...PROCESS_EXAMPLE.options }, 0, 'processes')
+      const px = processExample(id)
+      if (px) replaceAll(px.files, { ...DEFAULT_OPTIONS, ...px.options }, 0, 'processes')
       const ex = EXAMPLES.find((x) => x.id === id)
       if (ex) replaceAll([{ name: `${ex.id}.asm`, source: ex.source }], { ...DEFAULT_OPTIONS, ...ex.options })
     }
@@ -605,6 +624,7 @@ export default function App() {
           <ConfigChip>{pipelined ? '5-stage' : 'single-cycle'}</ConfigChip>
           {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
           {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}</ConfigChip>}
+          {multi && <ConfigChip>{schedulerInfo(options.scheduler).short}{options.scheduler === 'fcfs' ? '' : ` ${options.quantum}`}</ConfigChip>}
           <ConfigChip>{options.virtualMemory ? `VM ${options.frames}×${options.pageSize} B ${options.policy.toUpperCase()}` : 'ideal memory'}</ConfigChip>
           {(options.icache || options.dcache) && <ConfigChip>{[options.icache && `I$ ${options.icacheSize / 1024 >= 1 ? options.icacheSize / 1024 + 'K' : options.icacheSize + 'B'}`,
             options.dcache && `D$ ${options.dcacheSize / 1024 >= 1 ? options.dcacheSize / 1024 + 'K' : options.dcacheSize + 'B'}`].filter(Boolean).join(' ')}</ConfigChip>}
@@ -635,11 +655,13 @@ export default function App() {
                       enabled={options.icache || options.dcache} onEnable={() => applyOptions({ ...options, icache: true, dcache: true })} />
         )}
         {page === 'processes' && (
-          <ProcessesView processes={procs} events={loaded ? events : []} cycles={stats?.cycles ?? 0} quantum={options.quantum}
-                         switchCycles={options.switchCycles} virtualMemory={options.virtualMemory} tlbFlush={options.tlbFlush}
-                         contextSwitches={stats?.contextSwitches ?? 0} shownPid={shownPid} programs={files.map((f) => f.name)}
+          <ProcessesView processes={procs} readyQueue={loaded ? snapshot?.state.readyQueue ?? [] : []} events={loaded ? events : []}
+                         cycles={stats?.cycles ?? 0} idleCycles={stats?.idleCycles ?? 0} options={options}
+                         contextSwitches={stats?.contextSwitches ?? 0} shownPid={shownPid} programs={files.map((f) => ({ name: f.name, nice: f.nice }))}
                          canAdd={files.length < MAX_PROGRAMS} onAdd={() => setAddOpen(true)} onOpenExample={openProcessExample}
-                         onShow={(pid, p) => { setViewPid(pid); goTo(p) }} />
+                         onShow={(pid, p) => { setViewPid(pid); goTo(p) }}
+                         onNice={(i, nice) => { rerunIfFinished(); updateFile(files[i].id, { nice }) }}
+                         onScheduler={(scheduler) => { rerunIfFinished(); setOptions((o) => ({ ...o, scheduler })) }} />
         )}
         {page === 'analytics' && (
           <AnalyticsView state={loaded ? snapshot?.state ?? null : null} predictor={loaded ? snapshot?.predictor ?? null : null}
@@ -668,7 +690,7 @@ export default function App() {
             <option value="" disabled>Open example…</option>
             {EXAMPLES.map((ex) => <option key={ex.id} value={ex.id}>{ex.title}</option>)}
             <optgroup label="Several processes">
-              <option value={PROCESS_EXAMPLE.id}>{PROCESS_EXAMPLE.title}</option>
+              {PROCESS_EXAMPLES.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
             </optgroup>
           </select>
           <div className="flex items-center">
@@ -772,7 +794,7 @@ export default function App() {
         </p>
       </Modal>
 
-      <AddProcess open={addOpen} onOpenChange={setAddOpen} count={files.length} quantum={options.quantum}
+      <AddProcess open={addOpen} onOpenChange={setAddOpen} count={files.length} scheduler={options.scheduler}
                   onEmpty={() => addProgram(`program${files.length + 1}.asm`, NEW_PROGRAM)}
                   onExample={(id) => { const ex = EXAMPLES.find((x) => x.id === id); if (ex) addProgram(`${ex.id}.asm`, ex.source) }}
                   onFile={() => { setAddOpen(false); pickFile('add') }} />
@@ -851,13 +873,13 @@ function Output({ procs }: { procs: ProcessState[] }) {
   )
 }
 
-function AddProcess({ open, onOpenChange, count, quantum, onEmpty, onExample, onFile }:
-  { open: boolean; onOpenChange: (v: boolean) => void; count: number; quantum: number; onEmpty: () => void; onExample: (id: string) => void; onFile: () => void }) {
+function AddProcess({ open, onOpenChange, count, scheduler, onEmpty, onExample, onFile }:
+  { open: boolean; onOpenChange: (v: boolean) => void; count: number; scheduler: Scheduler; onEmpty: () => void; onExample: (id: string) => void; onFile: () => void }) {
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={`Add process ${count + 1}`} width="max-w-lg">
       <p className="text-xs leading-5 text-fg-2">
-        Every tab runs as its own process with its own address space. They share the CPU round-robin, {quantum.toLocaleString()} instructions
-        at a time (Settings, Processes), and watch them take turns on the Processes page.
+        Every tab runs as its own process with its own address space. They share the CPU under
+        the {schedulerInfo(scheduler).label.toLowerCase()} scheduler; the Processes page shows them taking turns and lets you change it.
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         <Button icon={FilePlus2} onClick={onEmpty} className="justify-start">Empty program</Button>
@@ -890,7 +912,7 @@ function ShareDialog({ open, onOpenChange, files, active, options, page }:
     setLink('')
     setCopied(null)
     encodeShare({
-      programs: files.map((f) => ({ name: f.name, source: f.source, breakpoints: f.breakpoints })),
+      programs: files.map((f) => ({ name: f.name, source: f.source, breakpoints: f.breakpoints, nice: f.nice })),
       options: changed, page: page === 'pipeline' ? undefined : page, active,
     }).then((text) => {
       if (!live) return

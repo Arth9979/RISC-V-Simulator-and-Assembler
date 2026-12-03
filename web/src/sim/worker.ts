@@ -7,7 +7,7 @@ import type { Options, StepResult } from './types'
 
 export type Request =
   | { id: number; type: 'assemble'; source: string }
-  | { id: number; type: 'load'; sources: string[]; names: string[]; options: Options }
+  | { id: number; type: 'load'; sources: string[]; names: string[]; nice: number[]; options: Options }
   | { id: number; type: 'step'; n: number }
   | { id: number; type: 'run'; chunk: number }
   | { id: number; type: 'pause' }
@@ -54,6 +54,10 @@ onmessage = async (e: MessageEvent<Request>) => {
       case 'assemble':
         return reply(req.id, JSON.parse(s.assemble(req.source)))
       case 'load': {
+        const n = new module!.IntList()
+        for (const v of req.nice) n.push_back(v)
+        s.setNice(n)
+        n.delete()
         const a = list(req.sources), b = list(req.names)
         const r = JSON.parse(s.load(a, b, req.options))
         a.delete()

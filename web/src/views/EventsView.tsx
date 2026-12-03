@@ -6,13 +6,14 @@ import { EVENT_LABEL, EVENT_TONE } from '../ui/semantics'
 import { shortHex } from '../format'
 import type { EventKind, SimEvent } from '../sim/types'
 
-type Category = 'all' | 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'trap' | 'exit'
+type Category = 'all' | 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'sleep' | 'trap' | 'exit'
 const CATEGORIES: { id: Category; label: string; kinds: EventKind[] }[] = [
   { id: 'all', label: 'All', kinds: [] },
   { id: 'page-fault', label: 'Page fault', kinds: ['page-fault'] },
   { id: 'eviction', label: 'Eviction', kinds: ['eviction'] },
   { id: 'syscall', label: 'Syscall', kinds: ['syscall'] },
   { id: 'context-switch', label: 'Context switch', kinds: ['context-switch'] },
+  { id: 'sleep', label: 'Sleep / idle', kinds: ['sleep', 'wake', 'idle'] },
   { id: 'trap', label: 'Trap / kill', kinds: ['kill', 'breakpoint'] },
   { id: 'exit', label: 'Exit', kinds: ['exit'] },
 ]

@@ -23,7 +23,7 @@ build/rvsim examples/fib.mc --vm --single-cycle               # single-cycle CPU
 | TLB | Fully associative, entries tagged with the process id, FIFO or LRU eviction, invalidated when a page is evicted or unmapped. A miss costs a configurable page-walk time. |
 | Traps | Page faults (instruction fetch, load, store), misaligned accesses, illegal instructions and `ecall`. The kernel is C++ code (`vmm.cpp`), not RISC-V code. |
 | Time | Page walks, fault service, write-backs and context switches freeze the whole pipeline for a configurable number of cycles, so they show up in the CPI. |
-| Processes | Several `--input` programs run round-robin with a time slice counted in retired instructions. Each has its own address space; a process that faults fatally is killed and the others carry on. |
+| Processes | Several `--input` programs run as processes under a scheduler (`--sched rr`, `fcfs`, `priority` or `cfs`, round-robin by default) with a time slice counted in retired instructions. Each has its own address space; a process that faults fatally is killed and the others carry on. |
 
 ### How a page fault is handled in the pipeline
 Instruction fetch reads the page tables without side effects. If the page is missing, the fetched "instruction"

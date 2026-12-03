@@ -66,7 +66,7 @@ export default function Home() {
             <CliTabs />
           </Feature>
           <Feature n="04" title="Processes and precise traps" link={[href('docs/virtual-memory/#processes'), 'Address space and processes']}
-                   text="Every process gets the same protected address space. Traps are taken in MEM, so they are precise; a faulting process is killed and the others carry on, scheduled round-robin by retired instructions.">
+                   text="Every process gets the same protected address space. Traps are taken in MEM, so they are precise; a faulting process is killed and the others carry on, scheduled round-robin, first-come first-served, by priority or by Linux's fair scheduler.">
             <MemoryMap />
           </Feature>
         </div>
@@ -121,7 +121,7 @@ export default function Home() {
           </div>
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle">
             {[
-              ['290', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
+              ['296', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
               ['92', 'checks that the WebAssembly build matches native rvsim, cycle by cycle'],
               ['RV32IM', 'differential fuzzing against a Python model, with 2–5 tiny frames'],
               ['360', 'cache runs replayed access by access through an independent Python model'],

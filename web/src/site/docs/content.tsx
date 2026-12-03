@@ -152,6 +152,7 @@ function Assembly() {
         [<C>10</C>, <><C>exit</C> with code 0</>],
         [<C>11</C>, <><C>print_char(a0)</C></>],
         [<><C>17</C>, <C>93</C></>, <><C>exit(a0)</C></>],
+        [<C>32</C>, <><C>sleep(a0)</C>: give up the CPU for <C>a0</C> cycles; <C>a0</C> = 0 yields to the next ready process</>],
       ]} />
       <p>A program also ends when it runs past its last instruction. <C>ebreak</C> stops the run; the next step resumes after it.</p>
       <Try example="syscalls">Try system calls and sbrk</Try>
@@ -405,10 +406,10 @@ function VirtualMemory() {
 
       <H2 id="processes">Processes</H2>
       <p>
-        Several programs on the command line run as processes, round-robin, each with its own address space. The time
-        slice (<C>--quantum</C>, 100 by default) counts retired instructions, which keeps the schedule independent of pipeline
-        timing; that is what makes the Optimal policy's pre-run valid. A process that faults fatally is killed and the
-        others carry on.
+        Several programs on the command line run as processes, each with its own address space, sharing the CPU under a
+        scheduler (<C>--sched</C>, round-robin by default). The time slice (<C>--quantum</C>, 100 by default) counts retired
+        instructions, which keeps the schedule independent of pipeline timing; that is what makes the Optimal policy's
+        pre-run valid. A process that faults fatally is killed and the others carry on.
       </p>
       <CodeBlock lang="shell" code={`$ rvsim examples/processes/counter.asm examples/processes/summer.asm --vm --frames 4 --quantum 50
 status: finished
@@ -428,6 +429,48 @@ pid 2 (summer.asm): exit, exit code 0, 1007 instructions
         process's code starts at 0 and the predictor is indexed by PC alone. With virtual memory it also costs
         <C> --switch-cycles</C>; on ideal memory only the pipeline refill.
       </p>
+
+      <H3 id="scheduling">Scheduling</H3>
+      <Table head={['--sched', 'Policy', 'Picks', 'Preempts']} rows={[
+        [<C>rr</C>, 'Round-robin', 'the front of the ready queue', <>after <C>--quantum</C> instructions; the process goes to the back</>],
+        [<C>fcfs</C>, 'First-come, first-served', 'the front of the ready queue', 'never: a process runs until it exits or sleeps'],
+        [<C>priority</C>, 'Priority', 'the lowest nice value', <>at once when a better process is ready; equal ones share round-robin; worse ones can starve</>],
+        [<C>cfs</C>, 'Completely Fair Scheduler', 'the smallest virtual runtime', <>when the running process has used its share of the target latency, or a waking process is well behind</>],
+      ]} />
+      <p>
+        <C>--nice PID:N</C> sets a process's nice value, from -20 (favoured) to 19, for the priority and CFS policies. CFS is
+        the scheduler Linux used from 2.6.23 to 6.5: a process's virtual runtime grows by 1024 / weight per instruction,
+        where the weight comes from Linux's table (nice 0 is 1024, each step about 1.25×), so CPU time is shared in
+        proportion to weight. <C>--quantum</C> becomes the target latency: every runnable process should run once per
+        latency, for a slice in proportion to its weight but at least an eighth of the latency. A process that wakes from
+        a sleep is placed at most half a latency behind the others, so it gets the CPU soon without taking it over.
+      </p>
+      <p>
+        Processes become interesting to schedule once they sleep. <C>ecall</C> 32 sleeps for <C>a0</C> cycles (0 yields);
+        when every live process is asleep the CPU idles. With an interactive program next to a CPU-bound one, the
+        interactive one waits much less after each wake-up under CFS than under round-robin, and FCFS makes it wait for
+        the whole CPU-bound run:
+      </p>
+      <CodeBlock lang="shell" code={`$ rvsim examples/processes/cruncher.asm examples/processes/interactive.asm --sched cfs
+status: finished
+pid 1 (cruncher.asm): exit, exit code 104, 6005 instructions
+  nice 0: ran 6054 cycles, waited 138, slept 0; first ran at cycle 0, finished at 6192
+pid 2 (interactive.asm): exit, exit code 0, 71 instructions
+  nice 0: ran 138 cycles, waited 56, slept 2100; first ran at cycle 55, finished at 2294
+  output: 1 ...`} />
+      <p>
+        The interactive process waits 56 cycles in total under <C>cfs</C>, 442 under <C>rr</C> and 6,012 under <C>fcfs</C>.
+        Every process arrives at cycle 0: <em>waited</em> counts cycles it was ready while another one ran, <em>first ran</em> is
+        its response time and <em>finished</em> its turnaround time. The <C>--json</C> output has the same figures under
+        each process's <C>sched</C>, plus its virtual runtime, and a <C>readyQueue</C>.
+      </p>
+      <p>
+        On the web app's Processes page, the RR / FCFS / Priority / CFS switch and the nice column change the policy; after a
+        finished run they run the programs again at once, so policies can be compared with one click. The page shows each
+        process's waiting, response and turnaround time, for CFS its virtual runtime and fair share, which process runs
+        next, and when each one slept and when the CPU idled.
+      </p>
+      <Try example="scheduling">Try Interactive vs CPU-bound</Try>
 
       <H2 id="limits">Limits</H2>
       <ul>
@@ -501,6 +544,12 @@ function Cli() {
         [<C>--max-cycles N</C>, '10000000', 'Stop a runaway program (exit status 3).'],
         [<C>--break [PID:]ADDR</C>, '–', 'Pause when the instruction at ADDR is fetched, in process PID if given (any process otherwise). Repeatable.'],
       ]} />
+      <H3 id="rvsim-processes">Processes</H3>
+      <Table head={['Option', 'Default', 'Meaning']} rows={[
+        [<C>--sched P</C>, <C>rr</C>, <><C>rr</C>, <C>fcfs</C>, <C>priority</C> or <C>cfs</C>. See <a href={href('docs/virtual-memory/') + '#scheduling'}>Scheduling</a>.</>],
+        [<C>--quantum N</C>, '100', 'Retired instructions per time slice; the target latency for cfs.'],
+        [<C>--nice PID:N</C>, '0', 'Nice value of a process, -20 to 19, for priority and cfs. Repeatable.'],
+      ]} />
       <H3 id="rvsim-memory">Memory</H3>
       <Table head={['Option', 'Default', 'Meaning']} rows={[
         [<C>--vm</C>, 'off', 'Demand paging with the options below.'],
@@ -514,7 +563,6 @@ function Cli() {
         [<C>--wb-cycles N</C>, '100', 'Extra time when the victim is dirty.'],
         [<C>--walk-cycles N</C>, '10', 'Page walk on a TLB miss.'],
         [<C>--switch-cycles N</C>, '50', 'Context switch.'],
-        [<C>--quantum N</C>, '100', 'Retired instructions per time slice.'],
         [<C>--stack-bytes N</C>, '8192', 'Stack size.'],
         [<C>--heap-max N</C>, '262144', 'Largest heap sbrk may grow.'],
       ]} />

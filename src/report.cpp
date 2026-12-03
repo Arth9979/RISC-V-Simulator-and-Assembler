@@ -176,6 +176,10 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     j.endObject();
     writeStats(j, m.stats());
 
+    j.key("readyQueue").beginArray();   // ready processes in arrival order (the running one is not in it)
+    for (int pid : m.readyQueue()) j.value(pid);
+    j.endArray();
+
     j.key("processes").beginArray();
     for (int pid : m.pids()) {
         const vmm::Process &p = m.vm().process(pid);

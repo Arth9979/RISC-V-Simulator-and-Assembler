@@ -29,7 +29,7 @@ export function LiveDemo() {
 
   const restart = async () => {
     const c = client.current!
-    const r = await c.load([DEMO.source], ['loop.asm'], DEFAULT_OPTIONS)
+    const r = await c.load([DEMO.source], ['loop.asm'], [0], DEFAULT_OPTIONS)
     if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '))
     finished.current = false
     setHistory([])
