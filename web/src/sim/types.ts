@@ -4,7 +4,7 @@ export type Status = 'running' | 'finished' | 'breakpoint' | 'cycle-limit'
 export type StageName = 'IF' | 'ID' | 'EX' | 'MEM' | 'WB'
 export const STAGES: StageName[] = ['IF', 'ID', 'EX', 'MEM', 'WB']
 
-export type Scheduler = 'rr' | 'fcfs' | 'priority' | 'cfs'
+export type Scheduler = 'rr' | 'fcfs' | 'priority' | 'cfs' | 'mlfq' | 'eevdf'
 
 export interface Options {
   model: 'pipelined' | 'single-cycle'
@@ -111,7 +111,7 @@ export interface Forward {
   value: number
 }
 
-export type EventKind = 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'kill' | 'exit' | 'breakpoint' | 'sleep' | 'wake' | 'idle'
+export type EventKind = 'page-fault' | 'eviction' | 'syscall' | 'context-switch' | 'kill' | 'exit' | 'breakpoint' | 'sleep' | 'wake' | 'idle' | 'level'
 
 export interface SimEvent {
   cycle: number
@@ -268,6 +268,10 @@ export interface SchedInfo {
   firstRun: number               // -1 until it first gets the CPU
   end: number                    // -1 while alive
   wakeAt?: number                // while sleeping
+  level?: number                 // MLFQ: queue, 0 = top
+  used?: number                  // MLFQ: instructions used of this queue's allotment
+  deadline?: number              // EEVDF: virtual deadline, in vruntime units
+  lag?: number                   // EEVDF: average vruntime - its vruntime; eligible when >= 0
 }
 
 export interface ProcessState {

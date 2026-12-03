@@ -660,13 +660,82 @@ def test_behaviour(sim, scratch, report, selected):
         # an interactive process gets the CPU back quickly under CFS, slowly under round-robin, last under FCFS
         progs = [os.path.join(ROOT, "examples", "processes", n) for n in ("cruncher.asm", "interactive.asm")]
         waits = {}
-        for pol in ("rr", "fcfs", "cfs"):
+        for pol in ("rr", "fcfs", "cfs", "mlfq", "eevdf"):
             st, _ = simulate(sim, progs, ["--sched", pol], scratch)
             waits[pol] = st["processes"][1]["sched"]["waitCycles"] if st else None
             if st and [q["exitCode"] for q in st["processes"]] != [104, 0]:
                 errors.append("%s: exit codes %s" % (pol, [q["exitCode"] for q in st["processes"]]))
-        if None in waits.values() or not waits["cfs"] < waits["rr"] < waits["fcfs"]:
+        if None in waits.values() or not waits["cfs"] < waits["rr"] < waits["fcfs"] or \
+                not waits["mlfq"] < waits["rr"] or not waits["eevdf"] < waits["rr"]:
             errors.append("interactive waiting times %s" % waits)
+        report.check(name, errors)
+
+    name = "scheduling/MLFQ moves CPU-bound processes down and boosts them back"
+    if selected(name):
+        errors = []
+        st, _ = simulate(sim, spins, ["--sched", "mlfq", "--quantum", "100"], scratch)
+        levels = [(e["pid"], e["text"]) for e in st["events"] if e["kind"] == "level"] if st else []
+        down1 = [p for p, t in levels if t.startswith("moved down to queue 1 after using its 100-")]
+        down2 = [p for p, t in levels if t.startswith("moved down to queue 2 after using its 200-")]
+        # each uses its 100 instructions in queue 0, round-robin, then 200 in queue 1; 2000 instructions in, a boost
+        if not st or down1[:3] != [1, 2, 3] or down2[:3] != [1, 2, 3] or switches(st)[:6] != [2, 3, 1, 2, 3, 1] or \
+                not any(t.startswith("priority boost") for _, t in levels):
+            errors.append("levels %s, switches %s" % (levels, st and switches(st)[:8]))
+        if st and any("level" not in q["sched"] for q in st["processes"]):
+            errors.append("sched.level missing")
+        # a process in a higher queue preempts at once: the interactive one stays in queue 0
+        progs = [os.path.join(ROOT, "examples", "processes", n) for n in ("cruncher.asm", "interactive.asm")]
+        st, _ = simulate(sim, progs, ["--sched", "mlfq"], scratch)
+        if not st or any(e["kind"] == "level" and e["pid"] == 2 for e in st["events"]):
+            errors.append("the interactive process was moved down")
+        # sleeping just before the allotment runs out does not keep a process at the top
+        gamer = prog(".text\nli s0, 20\nouter: li t1, 30\nloop: addi t0, t0, 1\naddi t1, t1, -1\nbnez t1, loop\n"
+                     "li a0, 1\nli a7, 32\necall\naddi s0, s0, -1\nbnez s0, outer\nli a7, 10\necall\n")
+        st, _ = simulate(sim, [gamer, spin(600, 5)], ["--sched", "mlfq"], scratch)
+        if not st or not any(e["kind"] == "level" and e["pid"] == 1 and "queue 1" in e["text"] for e in st["events"]):
+            errors.append("a process that sleeps every 90 instructions stayed in queue 0")
+        # nice does not matter
+        a, _ = simulate(sim, spins, ["--sched", "mlfq", "--nice", "3:-10"], scratch)
+        b, _ = simulate(sim, spins, ["--sched", "mlfq"], scratch)
+        if a and b and switches(a) != switches(b):
+            errors.append("nice changed the MLFQ schedule")
+        report.check(name, errors)
+
+    name = "scheduling/EEVDF runs the eligible process with the earliest deadline"
+    if selected(name):
+        errors = []
+        two = [spin(2000, 1), spin(2000, 2)]
+        st, _ = simulate(sim, two, ["--single-cycle", "--sched", "eevdf", "--nice", "2:5", "--max-cycles", "4000"], scratch)
+        if st:
+            i1, i2 = st["processes"][0]["instructions"], st["processes"][1]["instructions"]
+            share = i2 / float(i1 + i2)
+            if abs(share - 335.0 / 1359.0) > 0.03:
+                errors.append("pid 2 share %.3f, want about %.3f" % (share, 335.0 / 1359.0))
+            # lag is measured from the weighted average, so the weighted lags of the runnable processes add up to 0
+            total = sum(q["sched"]["weight"] * q["sched"]["lag"] for q in st["processes"])
+            if abs(total) > 1 or any("deadline" not in q["sched"] for q in st["processes"]):
+                errors.append("weighted lags add up to %s: %s" % (total, [q["sched"] for q in st["processes"]]))
+        else:
+            errors.append("no result")
+        # a lower nice value means a shorter virtual request, so an earlier deadline: it starts first
+        st, _ = simulate(sim, spins, ["--sched", "eevdf", "--nice", "3:-5"], scratch)
+        if not st or st["processes"][2]["sched"]["firstRun"] != 0:
+            errors.append("nice -5 did not start first: %s" % (st and [q["sched"]["firstRun"] for q in st["processes"]]))
+        # equal processes take turns of one request (quantum) each
+        st, _ = simulate(sim, spins, ["--sched", "eevdf", "--quantum", "100"], scratch)
+        if not st or switches(st)[:6] != [2, 3, 1, 2, 3, 1]:
+            errors.append("equal processes: switches %s" % (st and switches(st)[:8]))
+        # a sleeper keeps its lag: it neither loses nor builds up credit while asleep
+        napper = prog(".text\nli s0, 5\nloop: li t1, 40\nspin: addi t1, t1, -1\nbnez t1, spin\nli a0, 300\nli a7, 32\necall\n"
+                      "addi s0, s0, -1\nbnez s0, loop\nli a7, 10\necall\n")
+        st, _ = simulate(sim, [spin(3000, 1), napper], ["--sched", "eevdf"], scratch)
+        lags = [e for e in st["events"] if e["kind"] == "wake"] if st else []
+        if not st or len(lags) != 5 or st["processes"][1]["exitCode"] != 0:
+            errors.append("napper: %s" % (st and [q.get("reason") for q in st["processes"]]))
+        a, _ = simulate(sim, spins, ["--sched", "eevdf", "--nice", "1:3", "--nice", "3:-2"], scratch)
+        b, _ = simulate(sim, spins, ["--sched", "eevdf", "--nice", "1:3", "--nice", "3:-2", "--single-cycle"], scratch)
+        if a and b and switches(a) != switches(b):
+            errors.append("pipelined and single-cycle schedules differ")
         report.check(name, errors)
 
     name = "scheduling/results do not depend on the scheduler"
@@ -674,7 +743,7 @@ def test_behaviour(sim, scratch, report, selected):
         errors = []
         progs = [os.path.join(ROOT, "examples", "processes", n) for n in ("counter.asm", "summer.asm", "cruncher.asm", "interactive.asm")]
         want = None
-        for pol in ("rr", "fcfs", "priority", "cfs"):
+        for pol in ("rr", "fcfs", "priority", "cfs", "mlfq", "eevdf"):
             for flags in ([], ["--single-cycle"], ["--vm", "--frames", "4"]):
                 st, _ = simulate(sim, progs, flags + ["--sched", pol, "--nice", "2:3", "--nice", "4:-4"], scratch)
                 got = st and [(q["exitCode"], q["console"], q["registers"]) for q in st["processes"]]

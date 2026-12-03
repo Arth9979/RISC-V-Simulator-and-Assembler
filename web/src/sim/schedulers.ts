@@ -1,12 +1,27 @@
 // The kernel's scheduling policies (src/machine.hpp, SchedPolicy), as the web app names and explains them.
 import type { Scheduler } from './types'
 
-export const SCHEDULERS: { id: Scheduler; label: string; short: string; usesNice: boolean; preempts: boolean }[] = [
-  { id: 'rr', label: 'Round-robin', short: 'RR', usesNice: false, preempts: true },
-  { id: 'fcfs', label: 'First-come, first-served', short: 'FCFS', usesNice: false, preempts: false },
-  { id: 'priority', label: 'Priority (nice)', short: 'Priority', usesNice: true, preempts: true },
-  { id: 'cfs', label: 'Completely Fair (CFS)', short: 'CFS', usesNice: true, preempts: true },
+export interface SchedulerInfo {
+  id: Scheduler
+  label: string
+  short: string
+  usesNice: boolean
+  preempts: boolean
+  slice: string       // what the quantum setting means under this policy
+  sliceHint: string
+}
+
+export const SCHEDULERS: SchedulerInfo[] = [
+  { id: 'rr', label: 'Round-robin', short: 'RR', usesNice: false, preempts: true, slice: 'Time slice', sliceHint: 'instructions per turn' },
+  { id: 'fcfs', label: 'First-come, first-served', short: 'FCFS', usesNice: false, preempts: false, slice: 'Time slice', sliceHint: 'unused: no preemption' },
+  { id: 'priority', label: 'Priority (nice)', short: 'Priority', usesNice: true, preempts: true, slice: 'Time slice', sliceHint: 'instructions per turn' },
+  { id: 'cfs', label: 'Completely Fair (CFS)', short: 'CFS', usesNice: true, preempts: true, slice: 'Target latency', sliceHint: 'shared out by weight' },
+  { id: 'mlfq', label: 'Multi-level feedback queue', short: 'MLFQ', usesNice: false, preempts: true, slice: 'Top slice', sliceHint: 'lower queues get 2× and 4×' },
+  { id: 'eevdf', label: 'Earliest eligible deadline (EEVDF)', short: 'EEVDF', usesNice: true, preempts: true, slice: 'Request', sliceHint: 'instructions asked for per turn' },
 ]
+
+export const MLFQ_LEVELS = 3        // src/machine.hpp kMlfqLevels
+export const MLFQ_BOOST = 20        // kMlfqBoost: a boost every 20 quanta of instructions
 
 export const schedulerInfo = (id: Scheduler) => SCHEDULERS.find((s) => s.id === id) ?? SCHEDULERS[0]
 

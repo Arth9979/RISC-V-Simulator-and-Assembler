@@ -42,10 +42,12 @@ CPU
   --break [PID:]ADDR              pause when the instruction at ADDR is fetched (repeatable); with PID,
                                   only in that process (every process's code starts at 0)
 Processes (each program file runs as its own process)
-  --sched rr|fcfs|priority|cfs    scheduler: round-robin (default), first-come first-served, priority by
-                                  nice value, or Linux's Completely Fair Scheduler
-  --quantum N                     time slice in instructions (default 100); for cfs, the target latency
-  --nice PID:N                    nice value of a process, -20 (favoured) .. 19, for priority and cfs
+  --sched POLICY                  scheduler: rr (round-robin, the default), fcfs (first-come first-served),
+                                  priority (by nice value), cfs (Linux's Completely Fair Scheduler),
+                                  mlfq (multi-level feedback queue) or eevdf (Linux 6.6+)
+  --quantum N                     time slice in instructions (default 100); for cfs, the target latency;
+                                  for mlfq, the top queue's slice (the next ones get 2x and 4x)
+  --nice PID:N                    nice value of a process, -20 (favoured) .. 19, for priority, cfs, eevdf
                                   (repeatable; default 0)
   A program can give up the CPU with ecall 32: sleep(a0 cycles), or yield with a0 = 0.
 Memory (same address space in every mode; --vm adds paging)
@@ -156,7 +158,7 @@ int main(int argc, char **argv) {
         else if (a == "--switch-cycles") { value(n); cfg.vm.switchCycles = static_cast<uint32_t>(n); }
         else if (a == "--sched") {
             std::string p = text();
-            if (!rv::parseSchedPolicy(p, cfg.sched)) { std::cerr << "rvsim: unknown scheduler '" << p << "' (rr, fcfs, priority or cfs)\n"; return 2; }
+            if (!rv::parseSchedPolicy(p, cfg.sched)) { std::cerr << "rvsim: unknown scheduler '" << p << "' (rr, fcfs, priority, cfs, mlfq or eevdf)\n"; return 2; }
         }
         else if (a == "--nice") {
             std::string b = text();

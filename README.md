@@ -43,7 +43,7 @@ The simulator itself is a dark, high-density workbench, with a light theme avail
   - *Memory:* code, data, heap and stack views; word or byte cells; hex, dec or ASCII; the word read or written this cycle highlighted; PC, SP and heap-break markers.
   - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
   - *Cache:* the instruction and data caches line by line (tag, valid, dirty, replacement order), each access split into tag, set index and offset with its hit or miss, eviction and cost, and hit rates and stall cycles.
-  - *Processes:* every process with its state, nice value, CPU share, and waiting, response and turnaround times; a timeline of turns, sleeps and idle time; and a switch between the round-robin, FCFS, priority and CFS schedulers that re-runs the programs so policies can be compared.
+  - *Processes:* every process with its state, nice value, CPU share, and waiting, response and turnaround times; a timeline of turns, sleeps and idle time; and a switch between the round-robin, FCFS, priority, CFS, MLFQ and EEVDF schedulers that re-runs the programs so policies can be compared.
   - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
   - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
@@ -87,6 +87,7 @@ build/rvsim prog.asm --json state.json --trace cycles.jsonl
 build/rvsim a.asm b.asm --vm --frames 4 --page-size 256 --policy lru --quantum 50   # two processes
 build/rvsim a.asm b.asm --break 2:0x10        # pause when process 2 fetches 0x10
 build/rvsim a.asm b.asm --sched cfs --nice 2:5   # Linux's fair scheduler; process 2 gets about a quarter of the CPU
+build/rvsim a.asm b.asm --sched mlfq             # multi-level feedback queue (or eevdf, Linux 6.6+)
 build/rvasm program.asm program.mc            # just assemble
 ```
 

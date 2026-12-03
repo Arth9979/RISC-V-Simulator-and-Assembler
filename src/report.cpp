@@ -191,6 +191,8 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
             .field("runCycles", si.runCycles).field("waitCycles", m.waitCycles(pid)).field("sleepCycles", si.sleepCycles)
             .field("firstRun", si.firstRun).field("end", si.end);
         if (p.state == vmm::PROC_SLEEPING) j.field("wakeAt", si.wakeAt);
+        if (m.config().sched == SchedPolicy::Mlfq) j.field("level", si.level).field("used", si.used);
+        if (m.config().sched == SchedPolicy::Eevdf) j.field("deadline", si.virtualDeadline()).field("lag", m.lag(pid));
         j.endObject();
         j.key("registers").beginArray();
         for (unsigned r = 0; r < 32; r++) j.value(m.reg(pid, r));
@@ -386,7 +388,9 @@ std::string summaryText(const Machine &m) {
         os << ", " << p.stats.instructions << " instructions\n";
         if (m.pids().size() > 1 || s.idleCycles) {
             const SchedInfo &si = m.sched(pid);
-            os << "  nice " << si.nice << ": ran " << si.runCycles << " cycles, waited " << m.waitCycles(pid) << ", slept " << si.sleepCycles;
+            if (m.config().sched == SchedPolicy::Mlfq) os << "  queue " << si.level << ": ran ";
+            else os << "  nice " << si.nice << ": ran ";
+            os << si.runCycles << " cycles, waited " << m.waitCycles(pid) << ", slept " << si.sleepCycles;
             if (si.firstRun >= 0) os << "; first ran at cycle " << si.firstRun;
             if (si.end >= 0) os << ", finished at " << si.end;
             os << "\n";

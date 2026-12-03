@@ -3,7 +3,7 @@ import * as Collapsible from '@radix-ui/react-collapsible'
 import { ChevronRight, RotateCcw } from 'lucide-react'
 import { Button, cn, Drawer, Segmented, Switch } from '../ui/primitives'
 import { DEFAULT_OPTIONS, type Options } from '../sim/types'
-import { SCHEDULERS } from '../sim/schedulers'
+import { SCHEDULERS, schedulerInfo } from '../sim/schedulers'
 
 const powersOfTwo = (from: number, to: number) => {
   const out: number[] = []
@@ -122,8 +122,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
             {SCHEDULERS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </Row>
-        <Row label={draft.scheduler === 'cfs' ? 'Target latency' : 'Time slice'}
-             hint={draft.scheduler === 'cfs' ? 'instructions; shared out by weight' : draft.scheduler === 'fcfs' ? 'unused: FCFS never preempts' : 'instructions per turn'}>
+        <Row label={schedulerInfo(draft.scheduler).slice} hint={schedulerInfo(draft.scheduler).sliceHint}>
           <NumberInput value={draft.quantum} min={1} max={1e7} onChange={(v) => set('quantum', v)} />
         </Row>
         <Row label="Context switch" hint={draft.virtualMemory ? 'cycles' : 'cycles, with virtual memory on'}>

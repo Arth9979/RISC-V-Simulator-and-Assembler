@@ -12,7 +12,7 @@ const CATEGORIES: { id: Category; label: string; kinds: EventKind[] }[] = [
   { id: 'page-fault', label: 'Page fault', kinds: ['page-fault'] },
   { id: 'eviction', label: 'Eviction', kinds: ['eviction'] },
   { id: 'syscall', label: 'Syscall', kinds: ['syscall'] },
-  { id: 'context-switch', label: 'Context switch', kinds: ['context-switch'] },
+  { id: 'context-switch', label: 'Switch / queue', kinds: ['context-switch', 'level'] },
   { id: 'sleep', label: 'Sleep / idle', kinds: ['sleep', 'wake', 'idle'] },
   { id: 'trap', label: 'Trap / kill', kinds: ['kill', 'breakpoint'] },
   { id: 'exit', label: 'Exit', kinds: ['exit'] },
