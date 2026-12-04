@@ -39,6 +39,7 @@ struct Options {
     unsigned historyBits = 8;             // gshare
     unsigned rasEntries = 0;              // 0 = no return-address stack
     bool virtualMemory = false;
+    bool bare = false;                    // machine mode: the program handles its own traps
     unsigned pageSize = 256;
     unsigned frames = 16;
     unsigned tlbEntries = 4;
@@ -203,6 +204,7 @@ private:
         c.historyBits = o.historyBits;
         c.rasEntries = o.rasEntries;
         c.virtualMemory = o.virtualMemory;
+        c.bare = o.bare;
         c.vm.pageSize = o.pageSize;
         c.vm.numFrames = o.frames;
         c.vm.tlbEntries = o.tlbEntries;
@@ -252,6 +254,7 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .field("historyBits", &Options::historyBits)
         .field("rasEntries", &Options::rasEntries)
         .field("virtualMemory", &Options::virtualMemory)
+        .field("bare", &Options::bare)
         .field("pageSize", &Options::pageSize)
         .field("frames", &Options::frames)
         .field("tlbEntries", &Options::tlbEntries)
