@@ -16,6 +16,7 @@ export interface Options {
   historyBits: number      // gshare: global history length; 2^historyBits counters
   rasEntries: number       // return-address stack depth, 0 = off
   virtualMemory: boolean
+  bare: boolean            // machine mode: the program owns the machine and handles its own traps
   pageSize: number
   frames: number
   tlbEntries: number
@@ -52,6 +53,7 @@ export const DEFAULT_OPTIONS: Options = {
   historyBits: 8,
   rasEntries: 0,
   virtualMemory: false,
+  bare: false,
   pageSize: 256,
   frames: 16,
   tlbEntries: 4,
@@ -179,7 +181,7 @@ export interface Datapath {
     pc: number; rd: number; pcPlus4: number; aluResult: number; rs2Read: number; forwardStore: boolean; writeData: number
     readData?: number; loaded?: number; addr?: number; size?: number; trap?: boolean; control: ControlSignals
   }
-  wb?: { pc: number; rd: number; result: number; regWrite: boolean; resultSrc: 'alu' | 'mem' | 'pc+4' }
+  wb?: { pc: number; rd: number; result: number; regWrite: boolean; resultSrc: 'alu' | 'mem' | 'pc+4' | 'csr' }
 }
 
 // ---- caches (src/cache.hpp)
