@@ -9,7 +9,7 @@ export const PAGES = [
     'Write RISC-V assembly and watch it run: 5-stage pipeline hazards, the datapath, caches, demand paging and six process schedulers, from the same C++17 core compiled to WebAssembly.'],
   ['docs/', 'Overview · Docs', 'How the RISC-V assembler and simulator fit together, and where to start.'],
   ['docs/assembly/', 'Assembly language · Docs', 'Instructions, pseudo-instructions, operands and directives accepted by rvasm.'],
-  ['docs/pipeline/', 'CPU and pipeline · Docs', 'The 5-stage pipeline and its datapath: forwarding, stalls, branch prediction, precise traps and the single-cycle model.'],
+  ['docs/pipeline/', 'CPU and pipeline · Docs', 'The 5-stage pipeline and its datapath: forwarding, stalls, branch prediction with gshare and a return-address stack, precise traps and the single-cycle model.'],
   ['docs/caches/', 'Caches · Docs', 'Instruction and data caches: sets, ways, replacement, write policies and what a miss costs.'],
   ['docs/virtual-memory/', 'Virtual memory · Docs', 'Demand paging, the TLB, replacement policies and the address space.'],
   ['docs/processes/', 'Processes and scheduling · Docs', 'Several programs at once, sleep, nice values and six schedulers: round-robin, FCFS, priority, MLFQ, CFS and EEVDF.'],

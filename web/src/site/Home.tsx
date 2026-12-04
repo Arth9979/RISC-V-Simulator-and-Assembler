@@ -45,12 +45,12 @@ export default function Home() {
           <h2 className="mt-3 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">A machine you can watch, cycle by cycle</h2>
           <p className="mt-3 text-fg-2">
             Every structure the simulator models has a view: the pipeline registers and forwarding paths, the datapath
-            with each wire's value, the branch target buffer, cache sets, physical frames, the TLB and the processes' schedule.
+            with each wire's value, the branch predictor's tables, cache sets, physical frames, the TLB and the processes' schedule.
           </p>
         </div>
         <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle md:grid-cols-2">
           <Feature n="01" title="5-stage pipeline and its datapath" link={[href('docs/pipeline/'), 'How the pipeline works']}
-                   text="Forwarding from EX/MEM and MEM/WB, a one-cycle load-use stall, and a 2-bit branch target buffer whose mispredictions flush IF and ID. The datapath view draws it as hardware, with the value on every wire and the control signals of each stage.">
+                   text="Forwarding from EX/MEM and MEM/WB, a one-cycle load-use stall, and branch prediction (1-bit, 2-bit or gshare, with an optional return-address stack) whose mispredictions flush IF and ID. The datapath view draws it as hardware, with the value on every wire and the control signals of each stage.">
             <MiniPipeline />
           </Feature>
           <Feature n="02" title="Instruction and data caches" link={[href('docs/caches/'), 'Sets, ways and write policies']}
@@ -127,8 +127,8 @@ export default function Home() {
           </div>
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line-subtle bg-line-subtle">
             {[
-              ['298', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
-              ['104', 'checks that the WebAssembly build matches native rvsim, cycle by cycle, under every scheduler'],
+              ['323', 'regression checks: encodings, programs in every configuration, exact pipeline timing'],
+              ['137', 'checks that the WebAssembly build matches native rvsim, cycle by cycle, under every scheduler and predictor'],
               ['RV32IM', 'differential fuzzing against a Python model, with 2–5 tiny frames'],
               ['360', 'cache runs replayed access by access through an independent Python model'],
             ].map(([v, l]) => (

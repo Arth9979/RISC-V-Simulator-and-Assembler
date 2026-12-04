@@ -89,7 +89,8 @@ export function frameOf(c: Cycle | null): Frame {
   block('imem', !!f, f ? [['Address', hex(f.pc)], ['Instruction', f.instr !== undefined ? hex(f.instr) : 'fault']] : [],
     { inner: f ? [{ text: `[${short(f.pc)}]` }, { text: f.instr !== undefined ? hex(f.instr) : 'fault', color: f.instr !== undefined ? 'var(--text-primary)' : 'var(--tone-red)' },
       ...cachePill(c?.cache?.i, 'I$')] : [] })
-  block('btb', !!f, f ? [['Lookup', hex(f.pc)], ['Hit', f.btbHit ? 'yes' : 'no'], ['Predicted next PC', hex(f.predicted)]] : [])
+  block('btb', !!f, f ? [['Lookup', hex(f.pc)], ['BTB hit', f.btbHit ? 'yes' : 'no'],
+    ...(f.fromRas ? [['From', 'return-address stack'] as [string, string]] : []), ['Predicted next PC', hex(f.predicted)]] : [])
 
   // ---------------------------------------------------------------- ID
   const i = d.id

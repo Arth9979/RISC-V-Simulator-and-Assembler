@@ -71,8 +71,8 @@ export const BLOCKS: Block[] = [
   { id: 'imem', name: 'Instruction memory', kind: 'memory', stage: 'IF', x: 160, y: 310, w: 110, h: 120,
     pins: [{ label: 'A', x: 166, y: 344 }, { label: 'RD', x: 264, y: Y.instr + 4, anchor: 'end' }],
     about: 'Reads the 32-bit instruction at the PC.' },
-  { id: 'btb', name: 'Branch target buffer', label: 'BTB', kind: 'unit', stage: 'IF', x: 160, y: 470, w: 110, h: 50,
-    about: 'Predicts, from the PC alone, whether this is a taken branch or jump and where it goes (2-bit counters by default).' },
+  { id: 'btb', name: 'Branch predictor', label: 'BTB', kind: 'unit', stage: 'IF', x: 160, y: 470, w: 110, h: 50,
+    about: 'Predicts whether this is a taken branch or jump and where it goes: the branch target buffer, with 2-bit counters by default or the gshare table indexed by branch history, and the return-address stack for returns when it is on.' },
   // ID
   { id: 'control', name: 'Control unit', label: 'Control', kind: 'unit', stage: 'ID', x: 400, y: 118, w: 130, h: 52,
     about: 'Decodes the opcode into the control signals that travel with the instruction: RegWrite, MemRead, MemWrite, Branch, Jump, the ALU sources and operation, and the write-back source.' },

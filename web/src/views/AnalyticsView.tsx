@@ -165,6 +165,9 @@ const STATE_CLASS = [
   'bg-tgreen-bg text-tgreen ring-1 ring-inset ring-tgreen/40',
 ]
 
+const MODE: Record<string, string> = { '2bit': '2-bit BTB', '1bit': '1-bit BTB', gshare: 'Gshare', static: 'Static not-taken' }
+const PHT_CLASS = ['bg-hover', 'bg-line', 'bg-tgreen/45', 'bg-tgreen']
+
 function Predictor({ predictor, state, cycle, pipelined }: { predictor: PredictorState | null; state: MachineState; cycle: Cycle | null; pipelined: boolean }) {
   if (!pipelined || !predictor)
     return (
@@ -178,14 +181,18 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
   const control = s.branches + s.jumps
   const correct = control - s.mispredictions
   const accuracy = control ? correct / control : 0
-  const mode = predictor.kind === '2bit' ? '2-bit BTB' : predictor.kind === '1bit' ? '1-bit BTB' : 'Static not-taken'
+  const gshare = predictor.kind === 'gshare'
   const used = predictor.entries.filter((e) => e.valid).length
   const active = cycle?.bp
+  const hasTable = predictor.kind !== 'static'
   return (
     <Section title="Branch predictor" className="h-full" bodyClassName="flex flex-col"
-             actions={<Pill tone="blue">{mode}</Pill>}>
+             actions={<span className="flex gap-1.5">
+               <Pill tone="blue">{MODE[predictor.kind] ?? predictor.kind}{gshare && ` · ${predictor.historyBits}-bit history`}</Pill>
+               {predictor.rasEntries > 0 && <Pill tone="slate">RAS {predictor.rasEntries}</Pill>}
+             </span>}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-3 py-2">
-        {predictor.kind !== 'static' && <span className="num text-xs text-fg-2">{predictor.entries.length} entries · {used} used · direct-mapped</span>}
+        {hasTable && <span className="num text-xs text-fg-2">BTB {predictor.entries.length} entries · {used} used</span>}
         <div className="flex min-w-56 flex-1 items-center gap-2.5">
           <span className="text-2xs text-fg-2">Accuracy</span>
           <div className="flex h-1.5 max-w-40 flex-1 gap-px overflow-hidden rounded-full bg-canvas">
@@ -194,21 +201,28 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
           <span className="num text-xs text-fg">{control ? `${(accuracy * 100).toFixed(1)}%` : '–'}</span>
           <span className="num text-2xs text-fg-3">{fmt(correct)} / {fmt(control)}</span>
         </div>
+        {s.returns > 0 && (
+          <span className="num text-2xs text-fg-3" title="Returns (jalr through ra) predicted correctly">
+            returns <span className="text-fg">{fmt(s.returns - s.returnMispredictions)} / {fmt(s.returns)}</span>
+          </span>
+        )}
       </div>
-      {predictor.kind === 'static' ? (
-        <EmptyState icon={GitBranch} title="Static prediction">
-          Every branch is predicted not taken and jumps redirect in EX, so there is no table. Choose a 1-bit or 2-bit predictor in Settings.
-        </EmptyState>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto scroll-thin">
+      <div className="min-h-0 flex-1 overflow-auto scroll-thin">
+        {gshare && predictor.pht && <Gshare predictor={predictor} active={active} cycle={cycle} />}
+        {predictor.rasEntries > 0 && <ReturnStack predictor={predictor} active={active} />}
+        {!hasTable ? (
+          <EmptyState icon={GitBranch} title="Static prediction">
+            Every branch is predicted not taken and jumps redirect in EX, so there is no table. Choose a 1-bit, 2-bit or gshare predictor in Settings.
+          </EmptyState>
+        ) : (
           <table className="w-full border-separate border-spacing-0">
             <thead className="sticky top-0 z-10">
               <tr>
                 <th className={cn(th, 'w-12 text-right')}>#</th>
                 <th className={th}>Tag (PC)</th>
                 <th className={th}>Target</th>
-                <th className={th}>Counter</th>
-                <th className={th}>Predicts</th>
+                {!gshare && <th className={th}>Counter</th>}
+                {!gshare && <th className={th}>Predicts</th>}
                 <th className={cn(th, 'w-28')}>This cycle</th>
               </tr>
             </thead>
@@ -224,24 +238,78 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
                     <td className={cn(td, 'num text-right text-fg-3')}>{i}</td>
                     <td className={cn(td, 'num', e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? shortHex(e.pc) : '–'}</td>
                     <td className={cn(td, 'num', e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? shortHex(e.target) : '–'}</td>
-                    <td className={td}>
-                      {e.valid && (
-                        <span className={cn('num inline-flex h-[18px] items-center gap-1.5 rounded px-1.5 text-2xs', STATE_CLASS[counter])}
-                              title={predictor.kind === '2bit' ? STATE_NAME[counter] : undefined}>
-                          {predictor.kind === '2bit' ? counter.toString(2).padStart(2, '0') : String(e.counter)}
-                          {predictor.kind === '2bit' && <span className="font-sans">{STATE_NAME[counter]}</span>}
-                        </span>
-                      )}
-                    </td>
-                    <td className={cn(td, counter >= 2 ? 'text-tgreen' : 'text-fg-2')}>{e.valid && (counter >= 2 ? 'Taken' : 'Not taken')}</td>
+                    {!gshare && (
+                      <td className={td}>
+                        {e.valid && (
+                          <span className={cn('num inline-flex h-[18px] items-center gap-1.5 rounded px-1.5 text-2xs', STATE_CLASS[counter])}
+                                title={predictor.kind === '2bit' ? STATE_NAME[counter] : undefined}>
+                            {predictor.kind === '2bit' ? counter.toString(2).padStart(2, '0') : String(e.counter)}
+                            {predictor.kind === '2bit' && <span className="font-sans">{STATE_NAME[counter]}</span>}
+                          </span>
+                        )}
+                      </td>
+                    )}
+                    {!gshare && <td className={cn(td, counter >= 2 ? 'text-tgreen' : 'text-fg-2')}>{e.valid && (counter >= 2 ? 'Taken' : 'Not taken')}</td>}
                     <td className={td}>{outcome && <Pill tone={outcome.tone}>{outcome.text}</Pill>}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
-        </div>
-      )}
+        )}
+      </div>
     </Section>
+  )
+}
+
+const bits = (v: number, n: number) => v.toString(2).padStart(n, '0')
+
+/** Gshare: the global history register and the pattern history table it indexes (XOR the PC). */
+function Gshare({ predictor, active, cycle }: { predictor: PredictorState; active: Cycle['bp'] | undefined; cycle: Cycle | null }) {
+  const n = predictor.historyBits ?? 8
+  const pht = predictor.pht ?? []
+  const cols = pht.length >= 64 ? 32 : pht.length >= 16 ? 16 : pht.length
+  const hit = active && active.pht !== undefined ? active.pht : -1
+  return (
+    <div className="border-b border-line px-3 py-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span className="text-2xs text-fg-2">Global history</span>
+        <span className="num text-xs tracking-[0.2em] text-fg" title="Outcomes of the last branches, newest on the right (1 = taken)">{bits(predictor.history ?? 0, n)}</span>
+        {active?.pht !== undefined && (
+          <span className="num text-2xs text-fg-3">
+            this cycle: pc/4 {bits((active.pc >>> 2) & (pht.length - 1), n)} XOR history {bits(active.history ?? 0, n)} = counter {active.pht}
+          </span>
+        )}
+      </div>
+      <div className="mt-2 grid gap-px" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+           role="img" aria-label={`Pattern history table: ${pht.filter((c) => c >= 2).length} of ${pht.length} counters predict taken`}>
+        {pht.map((c, i) => (
+          <div key={i === hit ? `${i}-${cycle?.cycle}` : i} title={`counter ${i}: ${bits(c, 2)} ${STATE_NAME[c]}`}
+               className={cn('h-2.5 rounded-[1px]', PHT_CLASS[c], i === hit && (active!.mispredicted ? 'ring-1 ring-tred flash-bad' : 'ring-1 ring-fg flash-read'))} />
+        ))}
+      </div>
+      <p className="mt-1.5 text-2xs text-fg-3">
+        {pht.length} two-bit counters, green when they predict taken. A branch's direction comes from the counter at
+        its PC XOR the history; the BTB below only supplies targets.
+      </p>
+    </div>
+  )
+}
+
+/** The return-address stack, top first. */
+function ReturnStack({ predictor, active }: { predictor: PredictorState; active: Cycle['bp'] | undefined }) {
+  const ret = active?.return
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
+      <span className="text-2xs text-fg-2">Return-address stack</span>
+      {predictor.ras.length === 0
+        ? <span className="text-2xs text-fg-3">empty</span>
+        : predictor.ras.map((a, i) => (
+          <span key={i} className={cn('num rounded px-1.5 text-2xs leading-[18px]', i === 0 ? 'bg-tblue-bg text-tblue' : 'bg-hover text-fg-2')}
+                title={i === 0 ? 'Top: the next return is predicted to go here' : undefined}>{shortHex(a)}</span>
+        ))}
+      <span className="num text-2xs text-fg-3">{predictor.ras.length}/{predictor.rasEntries}</span>
+      {ret && <Pill tone={active!.mispredicted ? 'red' : 'green'}>{active!.fromRas ? (active!.mispredicted ? 'RETURN MISPREDICT' : 'RETURN HIT') : 'RETURN, STACK EMPTY'}</Pill>}
+    </div>
   )
 }

@@ -6,11 +6,15 @@ export const STAGES: StageName[] = ['IF', 'ID', 'EX', 'MEM', 'WB']
 
 export type Scheduler = 'rr' | 'fcfs' | 'priority' | 'cfs' | 'mlfq' | 'eevdf'
 
+export type Predictor = 'static' | '1bit' | '2bit' | 'gshare'
+
 export interface Options {
   model: 'pipelined' | 'single-cycle'
   forwarding: boolean
-  predictor: 'static' | '1bit' | '2bit'
+  predictor: Predictor
   btbEntries: number
+  historyBits: number      // gshare: global history length; 2^historyBits counters
+  rasEntries: number       // return-address stack depth, 0 = off
   virtualMemory: boolean
   pageSize: number
   frames: number
@@ -45,6 +49,8 @@ export const DEFAULT_OPTIONS: Options = {
   forwarding: true,
   predictor: '2bit',
   btbEntries: 16,
+  historyBits: 8,
+  rasEntries: 0,
   virtualMemory: false,
   pageSize: 256,
   frames: 16,
@@ -129,11 +135,16 @@ export interface MemAccess {
 }
 
 export interface PredictorUpdate {
-  index: number
+  index: number                  // BTB entry
   pc: number
   hit: boolean
   taken: boolean
   mispredicted: boolean
+  branch: boolean                // conditional branch (else a jump)
+  return?: boolean               // a return; then fromRas says whether the stack predicted it
+  fromRas?: boolean
+  pht?: number                   // gshare: the counter used and trained
+  history?: number               // gshare: the history that indexed it
 }
 
 // ---- the pipelined datapath during one cycle (src/report.cpp writeDatapath)
@@ -155,7 +166,7 @@ export interface Datapath {
   pcSrc: 'pc+4' | 'btb' | 'ex' | 'hold' | 'trap'
   nextPc: number
   hazard: { stall: boolean; flush: boolean; trap: boolean }
-  if?: { pc: number; pcPlus4: number; predicted: number; btbHit: boolean; instr?: number }
+  if?: { pc: number; pcPlus4: number; predicted: number; btbHit: boolean; fromRas?: boolean; instr?: number }
   id?: { pc: number; instr: number; rd: number; rs1: number; rs2: number; imm: number; rs1Value?: number; rs2Value?: number; control: ControlSignals }
   ex?: {
     pc: number; pcPlus4: number; rd: number; rs1: number; rs2: number; imm: number
@@ -250,6 +261,8 @@ export interface Stats {
   forwardMemWbMem: number
   mispredictions: number
   controlStallCycles: number
+  returns: number                // jalr through ra / t0 that is not also a call
+  returnMispredictions: number
   vmStallCycles: number
   cacheStallCycles: number
   traps: number
@@ -316,8 +329,13 @@ export interface MachineState {
 }
 
 export interface PredictorState {
-  kind: string
+  kind: Predictor
   entries: { valid: boolean; pc: number; target: number; counter: number }[]
+  historyBits?: number           // gshare
+  history?: number               // gshare: speculative global history, newest outcome in bit 0
+  pht?: number[]                 // gshare: 2-bit counters
+  rasEntries: number
+  ras: number[]                  // return addresses, top first
 }
 
 export interface Frame {
