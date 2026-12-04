@@ -21,7 +21,7 @@ const createRvsim = (await import(new URL("../web/src/generated/rvsim.mjs", impo
 const Module = await createRvsim();
 
 const defaults = {
-  model: "pipelined", forwarding: true, predictor: "2bit", btbEntries: 16, virtualMemory: false,
+  model: "pipelined", forwarding: true, predictor: "2bit", btbEntries: 16, historyBits: 8, rasEntries: 0, virtualMemory: false,
   pageSize: 256, frames: 16, tlbEntries: 4, policy: "lru", tlbPolicy: "lru", tlbFlush: false,
   faultCycles: 200, writebackCycles: 100, walkCycles: 10, switchCycles: 50, quantum: 100, scheduler: "rr",
   stackBytes: 8192, heapMaxBytes: 262144, maxCycles: 10000000,
@@ -36,6 +36,8 @@ const configs = {
   "vm-opt": [{ virtualMemory: true, frames: 2, pageSize: 64, policy: "opt" }, ["--vm", "--frames", "2", "--page-size", "64", "--policy", "opt"]],
   cache: [{ icache: true, dcache: true, icacheSize: 128, icacheBlock: 16, icacheWays: 2, dcacheSize: 64, dcacheBlock: 8, dcacheWays: 1, cachePolicy: "fifo", memoryCycles: 13 },
     ["--icache", "128:16:2", "--dcache", "64:8:1", "--cache-policy", "fifo", "--mem-cycles", "13"]],
+  "gshare-ras": [{ predictor: "gshare", historyBits: 4, rasEntries: 4 }, ["--predictor", "gshare", "--history", "4", "--ras", "4"]],
+  "vm-gshare-ras": [{ virtualMemory: true, frames: 2, pageSize: 64, predictor: "gshare", rasEntries: 2 }, ["--vm", "--frames", "2", "--page-size", "64", "--predictor", "gshare", "--ras", "2"]],
   "cache-wt-vm": [{ virtualMemory: true, frames: 3, pageSize: 64, dcache: true, dcacheSize: 128, dcacheBlock: 16, dcacheWays: 2, writePolicy: "write-through" },
     ["--vm", "--frames", "3", "--page-size", "64", "--dcache", "128:16:2", "--write-through"]],
 };
@@ -159,8 +161,8 @@ try {
     empty.delete();
   }
   // Every cycle, including the datapath signals, matches the native --trace output.
-  for (const [name, [options, flags]] of Object.entries({ fwd: configs.fwd, nofwd: configs.nofwd, "vm-lru": configs["vm-lru"], cache: configs.cache, "cache-wt-vm": configs["cache-wt-vm"] })) {
-    for (const prog of ["hazards", "bubblesort", "syscalls"]) {
+  for (const [name, [options, flags]] of Object.entries({ fwd: configs.fwd, nofwd: configs.nofwd, "vm-lru": configs["vm-lru"], cache: configs.cache, "cache-wt-vm": configs["cache-wt-vm"], "gshare-ras": configs["gshare-ras"], "vm-gshare-ras": configs["vm-gshare-ras"] })) {
+    for (const prog of ["hazards", "bubblesort", "syscalls", "predictors"]) {
       const path = join(root, "examples", prog + ".asm");
       const scratch = mkdtempSync(join(tmpdir(), "rvtrace-"));
       try {
@@ -181,6 +183,26 @@ try {
         rmSync(scratch, { recursive: true, force: true });
       }
     }
+  }
+
+  {
+    // The predictor view: gshare's history and counters, and the return-address stack in the middle of a call.
+    const src = ".text\nli s1, 3\nloop: call f\naddi s1, s1, -1\nbnez s1, loop\nli a7, 10\necall\nf: jal t0, g\nret\ng: jr t0\n";   // g links through t0, so f keeps ra
+    JSON.parse(sim.load(list([src]), list(["calls.asm"]), { ...defaults, predictor: "gshare", historyBits: 3, rasEntries: 4 }));
+    let deepest = 0;
+    for (let status = "running"; status === "running";) {
+      const r = JSON.parse(sim.step(1));
+      deepest = Math.max(deepest, JSON.parse(sim.predictor()).ras.length);
+      status = r.status;
+    }
+    const p = JSON.parse(sim.predictor());
+    const st = JSON.parse(sim.state(false)).stats;
+    report("predictor state shows gshare counters and the return-address stack",
+      p.kind === "gshare" && p.historyBits === 3 && p.pht.length === 8 && p.rasEntries === 4 && deepest === 2 && p.ras.length === 0
+        && st.returns === 6 && st.returnMispredictions === 0 ? [] : [JSON.stringify({ kind: p.kind, pht: p.pht, deepest, ras: p.ras, st })]);
+    const bad = JSON.parse(sim.load(list([src]), list(["calls.asm"]), { ...defaults, predictor: "gshare", historyBits: 17 }));
+    const bad2 = JSON.parse(sim.load(list([src]), list(["calls.asm"]), { ...defaults, predictor: "tage" }));
+    report("bad predictor options are rejected", !bad.ok && !bad2.ok ? [] : [JSON.stringify([bad, bad2])]);
   }
 
   const asm = JSON.parse(sim.assemble(".text\naddi x1, x0, 1\nfoo x2\n"));

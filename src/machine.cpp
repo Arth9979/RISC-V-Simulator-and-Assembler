@@ -105,35 +105,147 @@ const char *statusName(Status s) {
 }
 
 // ---------------------------------------------------------------------------------------- predictor
-BranchPredictor::BranchPredictor(PredictorKind kind, unsigned entries)
-    : kind_(kind), table_(entries ? entries : 1) {}
+const char *predictorName(PredictorKind k) {
+    switch (k) {
+        case PredictorKind::Static: return "static";
+        case PredictorKind::OneBit: return "1bit";
+        case PredictorKind::TwoBit: return "2bit";
+        case PredictorKind::Gshare: return "gshare";
+    }
+    return "?";
+}
+
+bool parsePredictor(const std::string &s, PredictorKind &out) {
+    for (PredictorKind k : {PredictorKind::Static, PredictorKind::OneBit, PredictorKind::TwoBit, PredictorKind::Gshare})
+        if (s == predictorName(k)) { out = k; return true; }
+    return false;
+}
+
+namespace {
+bool isLink(uint8_t r) { return r == 1 || r == 5; }   // ra, t0
+}
+
+BranchPredictor::BranchPredictor(PredictorKind kind, unsigned entries, unsigned historyBits, unsigned rasEntries)
+    : kind_(kind), table_(entries ? entries : 1),
+      historyBits_(historyBits < 1 ? 1 : historyBits > kMaxHistoryBits ? kMaxHistoryBits : historyBits),
+      pht_(kind == PredictorKind::Gshare ? (1u << historyBits_) : 0, 1),
+      ras_(rasEntries > kMaxRasEntries ? kMaxRasEntries : rasEntries) {}
+
+bool BranchPredictor::isCall(const Inst &in) {
+    return (in.op == Op::Jal || in.op == Op::Jalr) && isLink(in.rd);
+}
+
+bool BranchPredictor::isReturn(const Inst &in) {
+    return in.op == Op::Jalr && isLink(in.rs1) && !(isLink(in.rd) && in.rd == in.rs1);
+}
 
 bool BranchPredictor::predictTaken(const Entry &e) const {
     return kind_ == PredictorKind::TwoBit ? e.counter >= 2 : e.counter != 0;
 }
 
-uint32_t BranchPredictor::predict(uint32_t pc) const {
-    if (kind_ == PredictorKind::Static) return pc + 4;
-    const Entry &e = table_[(pc >> 2) % table_.size()];
-    return (e.valid && e.pc == pc && predictTaken(e)) ? e.target : pc + 4;
+void BranchPredictor::checkpoint(Slot &s) const {
+    s.history = history_;
+    s.rasTop = top_;
+    s.rasCount = count_;
+    if (!ras_.empty()) s.rasSaved = ras_[(top_ + ras_.size() - 1) % ras_.size()];
 }
 
-void BranchPredictor::update(uint32_t pc, bool taken, uint32_t target) {
-    if (kind_ == PredictorKind::Static) return;
-    Entry &e = table_[(pc >> 2) % table_.size()];
-    const bool two = kind_ == PredictorKind::TwoBit;
-    if (!e.valid || e.pc != pc) {
-        e.valid = true;
-        e.pc = pc;
-        e.counter = taken ? (two ? 2 : 1) : (two ? 1 : 0);   // two-bit: start weakly in the observed direction
-    } else if (two) {
-        if (taken && e.counter < 3) e.counter++;
-        if (!taken && e.counter > 0) e.counter--;
-    } else {
-        e.counter = taken ? 1 : 0;
-    }
-    if (taken) e.target = target;
+void BranchPredictor::rewind(const Slot &s) {
+    history_ = s.history;
+    if (ras_.empty()) return;
+    top_ = s.rasTop;
+    count_ = s.rasCount;
+    ras_[(top_ + ras_.size() - 1) % ras_.size()] = s.rasSaved;
 }
+
+void BranchPredictor::stackOps(const Inst &in, uint32_t pc, uint32_t *popped) {
+    if (ras_.empty()) return;
+    const unsigned n = static_cast<unsigned>(ras_.size());
+    if (isReturn(in) && count_ > 0) {
+        top_ = (top_ + n - 1) % n;
+        count_--;
+        if (popped) *popped = ras_[top_];
+    }
+    if (isCall(in)) {
+        ras_[top_] = pc + 4;
+        top_ = (top_ + 1) % n;
+        if (count_ < n) count_++;   // a full stack overwrites its oldest entry
+    }
+}
+
+void BranchPredictor::predict(Slot &s) {
+    checkpoint(s);
+    const uint32_t pc = s.pc;
+    s.predicted = pc + 4;
+    s.btbHit = holds(pc);
+    const Kind k = kindOf(s.in.op);
+    if (k != Kind::Branch && k != Kind::Jump) return;
+    const bool wantsPop = !ras_.empty() && isReturn(s.in) && count_ > 0;
+    uint32_t popped = 0;
+    stackOps(s.in, pc, &popped);
+    if (wantsPop) {
+        s.predicted = popped;
+        s.fromRas = true;
+        return;
+    }
+    const Entry &e = table_[indexOf(pc)];
+    switch (kind_) {
+        case PredictorKind::Static: break;
+        case PredictorKind::OneBit: case PredictorKind::TwoBit:
+            if (s.btbHit && predictTaken(e)) s.predicted = e.target;
+            break;
+        case PredictorKind::Gshare:
+            if (k == Kind::Branch) {
+                s.pht = phtIndex(pc, history_);
+                if (s.btbHit && pht_[s.pht] >= 2) s.predicted = e.target;
+                history_ = ((history_ << 1) | (s.predicted != pc + 4 ? 1u : 0u)) & ((1u << historyBits_) - 1);
+            } else if (s.btbHit) {
+                s.predicted = e.target;
+            }
+            break;
+    }
+}
+
+void BranchPredictor::resolve(const Slot &s, bool mispredicted) {
+    const uint32_t pc = s.pc;
+    const bool taken = s.ex.taken, branch = kindOf(s.in.op) == Kind::Branch;
+    Entry &e = table_[indexOf(pc)];
+    if (kind_ == PredictorKind::OneBit || kind_ == PredictorKind::TwoBit) {
+        const bool two = kind_ == PredictorKind::TwoBit;
+        if (!e.valid || e.pc != pc) {
+            e.valid = true;
+            e.pc = pc;
+            e.counter = taken ? (two ? 2 : 1) : (two ? 1 : 0);   // two-bit: start weakly in the observed direction
+        } else if (two) {
+            if (taken && e.counter < 3) e.counter++;
+            if (!taken && e.counter > 0) e.counter--;
+        } else {
+            e.counter = taken ? 1 : 0;
+        }
+        if (taken) e.target = s.ex.nextPc;
+    } else if (kind_ == PredictorKind::Gshare) {
+        if (branch) {
+            uint8_t &c = pht_[s.pht];
+            if (taken && c < 3) c++;
+            if (!taken && c > 0) c--;
+        }
+        if (taken) {   // the BTB only needs to know targets
+            e.valid = true;
+            e.pc = pc;
+            e.target = s.ex.nextPc;
+        }
+    }
+    if (mispredicted) {
+        // Everything fetched after this instruction is being squashed: undo its speculative updates and
+        // replay this instruction's with the real outcome.
+        rewind(s);
+        stackOps(s.in, pc, nullptr);
+        if (kind_ == PredictorKind::Gshare && branch)
+            history_ = ((history_ << 1) | (taken ? 1u : 0u)) & ((1u << historyBits_) - 1);
+    }
+}
+
+void BranchPredictor::restore(const Slot &s) { rewind(s); }
 
 bool BranchPredictor::holds(uint32_t pc) const {
     if (kind_ == PredictorKind::Static) return false;
@@ -141,12 +253,23 @@ bool BranchPredictor::holds(uint32_t pc) const {
     return e.valid && e.pc == pc;
 }
 
+std::vector<uint32_t> BranchPredictor::ras() const {
+    std::vector<uint32_t> out;
+    const unsigned n = static_cast<unsigned>(ras_.size());
+    for (unsigned i = 1; i <= count_; i++) out.push_back(ras_[(top_ + n - i) % n]);
+    return out;
+}
+
 void BranchPredictor::reset() {
     for (Entry &e : table_) e = Entry();
+    for (uint8_t &c : pht_) c = 1;   // weakly not taken
+    history_ = 0;
+    top_ = count_ = 0;
+    for (uint32_t &r : ras_) r = 0;
 }
 
 // ---------------------------------------------------------------------------------------- setup
-Machine::Machine(const MachineConfig &cfg) : cfg_(cfg), bp_(cfg.predictor, cfg.btbEntries) {}
+Machine::Machine(const MachineConfig &cfg) : cfg_(cfg), bp_(cfg.predictor, cfg.btbEntries, cfg.historyBits, cfg.rasEntries) {}
 
 Machine::~Machine() = default;
 
@@ -351,6 +474,7 @@ Slot Machine::fetchSlot(uint32_t pc) {
     s.pc = pc;
     s.seq = seq_++;
     s.predicted = pc + 4;
+    bp_.checkpoint(s);
     if (pc == textEnd()) { s.trap = Trap::EndOfProgram; return s; }
     if (pc & 3) { s.trap = Trap::MisalignedFetch; return s; }
     vmm::Fault f = probe(pc, vmm::ACC_FETCH, false, pc);
@@ -364,10 +488,7 @@ Slot Machine::fetchSlot(uint32_t pc) {
     if (s.in.op == Op::Illegal) s.trap = Trap::Illegal;
     else if (s.in.op == Op::Ecall) s.trap = Trap::Ecall;
     else if (s.in.op == Op::Ebreak) s.trap = Trap::Ebreak;
-    else {
-        s.predicted = bp_.predict(pc);
-        s.btbHit = bp_.holds(pc);
-    }
+    else bp_.predict(s);
     return s;
 }
 
@@ -428,6 +549,10 @@ void Machine::retire(const Slot &s) {
     if (s.mispredicted) {
         stats_.mispredictions++;
         stats_.controlStallCycles += 2;   // the two younger instructions fetched meanwhile are squashed
+    }
+    if (BranchPredictor::isReturn(s.in)) {
+        stats_.returns++;
+        if (s.mispredicted) stats_.returnMispredictions++;
     }
     vm_->process(pid_).stats.instructions++;
     SchedInfo &me = si(pid_);
@@ -883,6 +1008,7 @@ void Machine::cyclePipelined() {
             ci.stage[static_cast<int>(Stage::EX)] = ex;
             ci.trapTaken = true;
             squashPipeline();
+            bp_.restore(m);   // undo what this instruction and the squashed younger ones did to the predictor
             takeTrap(m, t, 0);
             return;
         }
@@ -920,7 +1046,7 @@ void Machine::cyclePipelined() {
             Kind k = kindOf(ex.in.op);
             if (ex.ex.nextPc != ex.predicted) ex.mispredicted = true;
             if (k == Kind::Branch || k == Kind::Jump) {
-                if (bp_.kind() != PredictorKind::Static) {
+                if (bp_.kind() != PredictorKind::Static || bp_.rasEntries()) {
                     PredictorEvent &pe = ci.bp;
                     pe.valid = true;
                     pe.index = bp_.indexOf(ex.pc);
@@ -928,8 +1054,14 @@ void Machine::cyclePipelined() {
                     pe.hit = ex.btbHit;
                     pe.taken = ex.ex.taken;
                     pe.mispredicted = ex.mispredicted;
+                    pe.branch = k == Kind::Branch;
+                    pe.fromRas = ex.fromRas;
+                    pe.isReturn = BranchPredictor::isReturn(ex.in);
+                    pe.gshare = bp_.kind() == PredictorKind::Gshare && pe.branch;
+                    pe.pht = ex.pht;
+                    pe.history = ex.history;
                 }
-                bp_.update(ex.pc, ex.ex.taken, ex.ex.nextPc);
+                bp_.resolve(ex, ex.mispredicted);
             }
             if (ex.mispredicted) {
                 redirect = true;

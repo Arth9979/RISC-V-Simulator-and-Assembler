@@ -45,6 +45,7 @@ MODES = {
     "nofwd": ["--no-forwarding"],
     "static-bp": ["--predictor", "static"],
     "1bit-bp": ["--predictor", "1bit"],
+    "gshare-ras": ["--predictor", "gshare", "--history", "4", "--ras", "4"],
     "single": ["--single-cycle"],
 }
 VM_MODES = {
@@ -54,6 +55,7 @@ VM_MODES = {
     "vm-fifo-nofwd": ["--vm", "--frames", "4", "--page-size", "256", "--policy", "fifo", "--no-forwarding"],
     "vm-single-lru": ["--vm", "--single-cycle", "--frames", "3", "--page-size", "64", "--policy", "lru", "--tlb", "2"],
     "vm-single-opt": ["--vm", "--single-cycle", "--frames", "2", "--page-size", "64", "--policy", "opt", "--tlb", "0"],
+    "vm-gshare-ras": ["--vm", "--frames", "2", "--page-size", "64", "--predictor", "gshare", "--ras", "2"],
 }
 ALL_MODES = dict(MODES)
 ALL_MODES.update(VM_MODES)
@@ -775,6 +777,73 @@ def test_behaviour(sim, scratch, report, selected):
             errors.append("memory accesses: %s" % mems)
         if len(bps) != 7 or bps[0]["hit"] or not bps[0]["mispredicted"] or bps[-1]["taken"] or not bps[-1]["mispredicted"]:
             errors.append("predictor events: %s" % bps)
+        report.check(name, errors)
+
+    calls = ("li s1, 0\nli s2, 64\nloop: andi t2, s1, 1\nbeqz t2, even\ncall bump\nj next\neven: call bump\n"
+             "next: addi s1, s1, 1\nblt s1, s2, loop\nli a7, 10\necall\nbump: addi s0, s0, 1\nret\n")
+
+    name = "prediction/gshare learns an alternating branch and the return-address stack predicts returns"
+    if selected(name):
+        src = prog(calls)
+        mis, errors = {}, []
+        for label, flags in [("2bit", []), ("gshare", ["--predictor", "gshare"]), ("2bit+ras", ["--ras", "8"]),
+                             ("gshare+ras", ["--predictor", "gshare", "--ras", "8"]), ("gshare-h2", ["--predictor", "gshare", "--history", "2"])]:
+            state, _ = simulate(sim, [src], flags, scratch)
+            s = state["stats"]
+            mis[label] = (s["mispredictions"], s["returns"], s["returnMispredictions"])
+            if state["processes"][0]["registers"][8] != 64:
+                errors.append("%s: s0 = %d" % (label, state["processes"][0]["registers"][8]))
+        if not mis["gshare+ras"][0] < mis["2bit+ras"][0] < mis["2bit"][0] or not mis["gshare"][0] < mis["2bit"][0]:
+            errors.append("mispredictions %s" % mis)
+        if mis["2bit"][1:] != (64, 64) or mis["2bit+ras"][1:] != (64, 0) or mis["gshare+ras"][0] > 12:
+            errors.append("returns %s" % mis)
+        report.check(name, errors)
+
+    name = "prediction/the return-address stack is repaired after wrong-path calls and returns"
+    if selected(name):
+        # The first time round, `beqz zero` is predicted not taken, so the wrong-path ret is fetched and pops
+        # the stack; the misprediction must put the entry back for the real ret. Six nested calls overflow a
+        # 2-entry stack, which overwrites the oldest entries: only the return to the outermost caller misses
+        # (the BTB happens to hold the right target for the middle ones, which all go to the same place).
+        wrong = prog("li s1, 0\nli s2, 20\nloop: call f\naddi s1, s1, 1\nblt s1, s2, loop\nli a7, 10\necall\n"
+                     "f: addi s0, s0, 1\nbeqz zero, skip\nret\nskip: ret\n")
+        state, _ = simulate(sim, [wrong], ["--ras", "4"], scratch)
+        errors = []
+        s = state["stats"]
+        if (s["returns"], s["returnMispredictions"]) != (20, 0):
+            errors.append("wrong-path ret: %d returns, %d mispredicted" % (s["returns"], s["returnMispredictions"]))
+        deep = prog("li a0, 6\ncall down\nli a7, 10\necall\n"
+                    "down: addi sp, sp, -16\nsw ra, 0(sp)\naddi a0, a0, -1\nbeqz a0, out\ncall down\n"
+                    "out: lw ra, 0(sp)\naddi sp, sp, 16\nret\n")
+        for depth, want in [(2, 1), (8, 0)]:
+            state, _ = simulate(sim, [deep], ["--ras", str(depth)], scratch)
+            s = state["stats"]
+            if (s["returns"], s["returnMispredictions"]) != (6, want):
+                errors.append("--ras %d: %d returns, %d mispredicted" % (depth, s["returns"], s["returnMispredictions"]))
+        report.check(name, errors)
+
+    name = "prediction/trace and state show the gshare history and the return-address stack"
+    if selected(name):
+        trace = os.path.join(scratch, "trace-gshare.jsonl")
+        state, _ = simulate(sim, [prog(calls), "--trace", trace], ["--predictor", "gshare", "--history", "4", "--ras", "4"], scratch)
+        bps = [json.loads(l).get("bp") for l in open(trace)]
+        bps = [b for b in bps if b]
+        errors = []
+        c = state["config"]
+        if (c["predictor"], c["historyBits"], c["rasEntries"]) != ("gshare", 4, 4):
+            errors.append("config %s" % c)
+        branches = [b for b in bps if b["branch"]]
+        if not branches or not all(0 <= b["pht"] < 16 and 0 <= b["history"] < 16 for b in branches):
+            errors.append("branch events %s" % branches[:3])
+        rets = [b for b in bps if b.get("return")]
+        if len(rets) != 64 or not all(b["fromRas"] for b in rets):
+            errors.append("return events %d" % len(rets))
+        r = run([sim, "-q", "--predictor", "nope", prog("nop\n")])
+        if r.returncode != 2 or "gshare" not in r.stderr:
+            errors.append("bad predictor: %d %s" % (r.returncode, r.stderr))
+        r = run([sim, "-q", "--history", "17", prog("nop\n")])
+        if r.returncode != 2:
+            errors.append("--history 17 accepted")
         report.check(name, errors)
 
     name = "behaviour/events are structured"

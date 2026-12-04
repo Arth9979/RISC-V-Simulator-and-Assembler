@@ -34,8 +34,10 @@ namespace {
 struct Options {
     std::string model = "pipelined";      // "pipelined" | "single-cycle"
     bool forwarding = true;
-    std::string predictor = "2bit";       // "static" | "1bit" | "2bit"
+    std::string predictor = "2bit";       // "static" | "1bit" | "2bit" | "gshare"
     unsigned btbEntries = 16;
+    unsigned historyBits = 8;             // gshare
+    unsigned rasEntries = 0;              // 0 = no return-address stack
     bool virtualMemory = false;
     unsigned pageSize = 256;
     unsigned frames = 16;
@@ -194,11 +196,12 @@ private:
         else if (o.model == "single-cycle") c.model = CpuModel::SingleCycle;
         else { err = "unknown CPU model '" + o.model + "'"; return false; }
         c.forwarding = o.forwarding;
-        if (o.predictor == "static") c.predictor = PredictorKind::Static;
-        else if (o.predictor == "1bit") c.predictor = PredictorKind::OneBit;
-        else if (o.predictor == "2bit") c.predictor = PredictorKind::TwoBit;
-        else { err = "unknown predictor '" + o.predictor + "'"; return false; }
+        if (!parsePredictor(o.predictor, c.predictor)) { err = "unknown predictor '" + o.predictor + "'"; return false; }
         c.btbEntries = o.btbEntries;
+        if (o.historyBits < 1 || o.historyBits > kMaxHistoryBits) { err = "history bits must be 1..16"; return false; }
+        if (o.rasEntries > kMaxRasEntries) { err = "return-address stack must be 0..64 entries"; return false; }
+        c.historyBits = o.historyBits;
+        c.rasEntries = o.rasEntries;
         c.virtualMemory = o.virtualMemory;
         c.vm.pageSize = o.pageSize;
         c.vm.numFrames = o.frames;
@@ -246,6 +249,8 @@ EMSCRIPTEN_BINDINGS(rvsim) {
         .field("forwarding", &Options::forwarding)
         .field("predictor", &Options::predictor)
         .field("btbEntries", &Options::btbEntries)
+        .field("historyBits", &Options::historyBits)
+        .field("rasEntries", &Options::rasEntries)
         .field("virtualMemory", &Options::virtualMemory)
         .field("pageSize", &Options::pageSize)
         .field("frames", &Options::frames)

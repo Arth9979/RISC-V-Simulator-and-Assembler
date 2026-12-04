@@ -267,6 +267,7 @@ MODES = {
     "fwd": [],
     "nofwd": ["--no-forwarding"],
     "static-bp": ["--predictor", "static"],
+    "gshare-ras": ["--predictor", "gshare", "--history", "3", "--ras", "2"],
     "single": ["--single-cycle"],
     "cache-wb": ["--cache", "64:8:2"],                                         # tiny caches: results must not change
     "cache-wt-fifo-1way": ["--cache", "32:4:1", "--write-through", "--cache-policy", "fifo", "--single-cycle"],
@@ -276,6 +277,7 @@ VM_MODES = {
     "vm-fifo-3": ["--vm", "--frames", "3", "--page-size", "64", "--policy", "fifo", "--tlb", "3", "--tlb-policy", "fifo"],
     "vm-clock-3": ["--vm", "--frames", "3", "--page-size", "128", "--policy", "clock", "--tlb", "0"],
     "vm-clock-2": ["--vm", "--frames", "2", "--page-size", "64", "--policy", "clock", "--tlb", "1"],
+    "vm-lru-2-gshare-ras": ["--vm", "--frames", "2", "--page-size", "64", "--policy", "lru", "--predictor", "gshare", "--ras", "1"],
     "vm-opt-2": ["--vm", "--frames", "2", "--page-size", "64", "--policy", "opt", "--tlb", "4"],
     "vm-lru-4-nofwd": ["--vm", "--frames", "4", "--page-size", "256", "--policy", "lru", "--no-forwarding"],
     "vm-single-lru-2": ["--vm", "--single-cycle", "--frames", "2", "--page-size", "64", "--policy", "lru", "--tlb", "2"],
