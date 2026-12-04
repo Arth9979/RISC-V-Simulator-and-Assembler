@@ -36,8 +36,12 @@ const char *kUsage = R"(usage: rvsim [options] program.asm|program.mc [more prog
 CPU
   --single-cycle, --no-pipeline   one instruction per cycle instead of the 5-stage pipeline
   --no-forwarding                 pipeline without forwarding paths
-  --predictor static|1bit|2bit    branch predictor (default 2bit)
+  --predictor P                   branch predictor: static (always not taken), 1bit, 2bit (a counter per
+                                  BTB entry; the default) or gshare (2-bit counters indexed by pc XOR the
+                                  global branch history)
   --btb N                         branch target buffer entries (default 16)
+  --history N                     gshare history bits, 1..16 (default 8: 256 counters)
+  --ras N                         return-address stack entries, 0..64 (default 0: off)
   --max-cycles N                  stop after N cycles (default 10000000; exit code 3)
   --break [PID:]ADDR              pause when the instruction at ADDR is fetched (repeatable); with PID,
                                   only in that process (every process's code starts at 0)
@@ -111,12 +115,22 @@ int main(int argc, char **argv) {
         else if (a == "--no-forwarding") cfg.forwarding = false;
         else if (a == "--predictor") {
             std::string p = text();
-            if (p == "static") cfg.predictor = rv::PredictorKind::Static;
-            else if (p == "1bit") cfg.predictor = rv::PredictorKind::OneBit;
-            else if (p == "2bit") cfg.predictor = rv::PredictorKind::TwoBit;
-            else { std::cerr << "rvsim: unknown predictor '" << p << "'\n"; return 2; }
+            if (!rv::parsePredictor(p, cfg.predictor)) {
+                std::cerr << "rvsim: unknown predictor '" << p << "' (static, 1bit, 2bit or gshare)\n";
+                return 2;
+            }
         }
         else if (a == "--btb") { value(n); cfg.btbEntries = static_cast<unsigned>(n); }
+        else if (a == "--history") {
+            value(n);
+            if (n < 1 || n > rv::kMaxHistoryBits) { std::cerr << "rvsim: --history must be 1..16\n"; return 2; }
+            cfg.historyBits = static_cast<unsigned>(n);
+        }
+        else if (a == "--ras") {
+            value(n);
+            if (n > rv::kMaxRasEntries) { std::cerr << "rvsim: --ras must be 0..64\n"; return 2; }
+            cfg.rasEntries = static_cast<unsigned>(n);
+        }
         else if (a == "--max-cycles") { value(n); cfg.maxCycles = n; }
         else if (a == "--break") {
             std::string b = text();

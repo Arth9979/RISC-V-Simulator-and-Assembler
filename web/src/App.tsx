@@ -623,7 +623,7 @@ export default function App() {
         <div className="ml-auto hidden h-[20px] min-w-0 flex-1 flex-wrap justify-end gap-1 self-center overflow-hidden pl-2 xl:flex">
           <ConfigChip>{pipelined ? '5-stage' : 'single-cycle'}</ConfigChip>
           {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
-          {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}</ConfigChip>}
+          {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}{options.rasEntries > 0 && ' + RAS'}</ConfigChip>}
           {multi && <ConfigChip>{schedulerInfo(options.scheduler).short}{options.scheduler === 'fcfs' ? '' : ` ${options.quantum}`}</ConfigChip>}
           <ConfigChip>{options.virtualMemory ? `VM ${options.frames}×${options.pageSize} B ${options.policy.toUpperCase()}` : 'ideal memory'}</ConfigChip>
           {(options.icache || options.dcache) && <ConfigChip>{[options.icache && `I$ ${options.icacheSize / 1024 >= 1 ? options.icacheSize / 1024 + 'K' : options.icacheSize + 'B'}`,

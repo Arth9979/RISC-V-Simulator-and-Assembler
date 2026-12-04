@@ -53,6 +53,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
                   onChange={(e) => set('predictor', e.target.value as Options['predictor'])}>
             <option value="2bit">2-bit BTB</option>
             <option value="1bit">1-bit BTB</option>
+            <option value="gshare">Gshare</option>
             <option value="static">Static not-taken</option>
           </select>
         </Row>
@@ -60,6 +61,18 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
           <select className="control num w-40" value={draft.btbEntries} disabled={!pipelined || draft.predictor === 'static'}
                   onChange={(e) => set('btbEntries', Number(e.target.value))}>
             {powersOfTwo(1, 1024).map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </Row>
+        <Row label="Global history" hint={draft.predictor === 'gshare' ? `${2 ** draft.historyBits} counters` : 'gshare only'}>
+          <select className="control num w-40" value={draft.historyBits} disabled={!pipelined || draft.predictor !== 'gshare'}
+                  onChange={(e) => set('historyBits', Number(e.target.value))}>
+            {Array.from({ length: 16 }, (_, i) => i + 1).map((v) => <option key={v} value={v}>{v} {v === 1 ? 'bit' : 'bits'}</option>)}
+          </select>
+        </Row>
+        <Row label="Return-address stack" hint="predicts ret from the matching call">
+          <select className="control num w-40" value={draft.rasEntries} disabled={!pipelined}
+                  onChange={(e) => set('rasEntries', Number(e.target.value))}>
+            {[0, 1, 2, 4, 8, 16, 32].map((v) => <option key={v} value={v}>{v ? `${v} entries` : 'Off'}</option>)}
           </select>
         </Row>
         <Row label="Cycle limit" hint="stops runaway programs">

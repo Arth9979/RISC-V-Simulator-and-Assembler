@@ -40,6 +40,7 @@ void writeStats(Json &j, const Stats &s) {
         .field("loadUseStalls", s.loadUseStalls).field("rawStalls", s.rawStalls)
         .field("forwardExMem", s.forwardExMem).field("forwardMemWbEx", s.forwardMemWbEx).field("forwardMemWbMem", s.forwardMemWbMem)
         .field("mispredictions", s.mispredictions).field("controlStallCycles", s.controlStallCycles)
+        .field("returns", s.returns).field("returnMispredictions", s.returnMispredictions)
         .field("vmStallCycles", s.vmStallCycles).field("cacheStallCycles", s.cacheStallCycles).field("traps", s.traps).field("contextSwitches", s.contextSwitches)
         .field("idleCycles", s.idleCycles)
         .endObject();
@@ -100,6 +101,7 @@ void writeDatapath(Json &j, const CycleInfo &ci) {
     j.key("hazard").beginObject().field("stall", ci.stalled).field("flush", ci.flushed).field("trap", ci.trapTaken).endObject();
     if (f.valid) {
         j.key("if").beginObject().field("pc", f.pc).field("pcPlus4", f.pc + 4).field("predicted", f.predicted).field("btbHit", f.btbHit);
+        if (f.fromRas) j.field("fromRas", true);
         if (f.trap == Trap::None || f.trap == Trap::Ecall || f.trap == Trap::Ebreak || f.trap == Trap::Illegal) j.field("instr", f.in.raw);
         j.endObject();
     }
@@ -160,8 +162,10 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     j.key("config").beginObject()
         .field("model", c.model == CpuModel::Pipelined ? "pipelined" : "single-cycle")
         .field("forwarding", c.forwarding)
-        .field("predictor", c.predictor == PredictorKind::Static ? "static" : c.predictor == PredictorKind::OneBit ? "1bit" : "2bit")
-        .field("btbEntries", c.btbEntries)
+        .field("predictor", predictorName(c.predictor))
+        .field("btbEntries", c.btbEntries);
+    if (c.predictor == PredictorKind::Gshare) j.field("historyBits", c.historyBits);
+    j.field("rasEntries", c.rasEntries)
         .field("virtualMemory", c.virtualMemory)
         .field("scheduler", schedPolicyName(c.sched)).field("quantum", c.vm.quantum);
     const std::pair<const char *, const CacheConfig *> configs[] = {{"icache", &c.icache}, {"dcache", &c.dcache}};
@@ -259,9 +263,13 @@ std::string cycleJson(const CycleInfo &ci) {
     if (ci.mem.valid)
         j.key("mem").beginObject().field("write", ci.mem.write).field("addr", ci.mem.addr)
             .field("size", ci.mem.size).field("value", ci.mem.value).endObject();
-    if (ci.bp.valid)
+    if (ci.bp.valid) {
         j.key("bp").beginObject().field("index", ci.bp.index).field("pc", ci.bp.pc).field("hit", ci.bp.hit)
-            .field("taken", ci.bp.taken).field("mispredicted", ci.bp.mispredicted).endObject();
+            .field("taken", ci.bp.taken).field("mispredicted", ci.bp.mispredicted).field("branch", ci.bp.branch);
+        if (ci.bp.isReturn) j.field("return", true).field("fromRas", ci.bp.fromRas);
+        if (ci.bp.gshare) j.field("pht", ci.bp.pht).field("history", ci.bp.history);
+        j.endObject();
+    }
     j.key("events").beginArray();
     for (const Event &e : ci.events) writeEvent(j, e);
     j.endArray();
@@ -322,11 +330,19 @@ std::string predictorJson(const Machine &m) {
     const BranchPredictor &bp = m.predictor();
     Json j;
     j.beginObject()
-        .field("kind", bp.kind() == PredictorKind::Static ? "static" : bp.kind() == PredictorKind::OneBit ? "1bit" : "2bit")
+        .field("kind", predictorName(bp.kind()))
         .key("entries").beginArray();
     for (const BranchPredictor::Entry &e : bp.entries())
         j.beginObject().field("valid", e.valid).field("pc", e.pc).field("target", e.target)
             .field("counter", static_cast<int>(e.counter)).endObject();
+    j.endArray();
+    if (bp.kind() == PredictorKind::Gshare) {
+        j.field("historyBits", bp.historyBits()).field("history", bp.history()).key("pht").beginArray();
+        for (uint8_t c : bp.pht()) j.value(static_cast<int>(c));
+        j.endArray();
+    }
+    j.field("rasEntries", bp.rasEntries()).key("ras").beginArray();   // top first
+    for (uint32_t r : bp.ras()) j.value(r);
     j.endArray().endObject();
     return j.str();
 }

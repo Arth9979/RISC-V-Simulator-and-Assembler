@@ -4,6 +4,7 @@ import { CodeBlock } from '../ui'
 import { href } from '../links'
 import { CacheDemo } from '../demos/CacheDemo'
 import { DatapathDemo, PipelineDemo } from '../demos/PipelineDemo'
+import { PredictorDemo } from '../demos/PredictorDemo'
 import { SchedulerDemo } from '../demos/SchedulerDemo'
 import { C, Callout, H2, H3, Table, Try } from './parts'
 
@@ -227,9 +228,35 @@ sw   t5, 0(s0)      # no stall: MEM/WB -> MEM`} />
       <Table head={['--predictor', 'Behaviour']} rows={[
         [<C>2bit</C>, 'Default. Two wrong predictions in a row are needed to change direction.'],
         [<C>1bit</C>, 'Predicts what the branch did last time; a loop exit costs two mispredictions.'],
+        [<C>gshare</C>, 'Directions come from a table of 2-bit counters indexed by the PC XOR the global history; the BTB only supplies targets.'],
         [<C>static</C>, 'Always not taken.'],
       ]} />
-      <Try example="branches">Compare the predictors</Try>
+      <p>
+        A counter per branch can only learn which way that branch usually goes. Gshare keeps a global history
+        register: the outcomes of the last few conditional branches, one bit each (<C>--history</C>, 8 by default).
+        It XORs the history with the PC to pick one of <C>2^history</C> two-bit counters, so the same branch uses a
+        different counter depending on what came before it and can learn patterns: a branch that alternates, a loop
+        that always runs four times, a branch that agrees with an earlier one. The price is warm-up. Every history
+        pattern trains its own counter, so on short programs with data-dependent branches gshare can do worse than
+        a 2-bit counter.
+      </p>
+      <p>
+        Returns are the other weak spot. A <C>ret</C> goes back to whichever call came last, but the BTB only
+        remembers where it went the previous time. The return-address stack (<C>--ras N</C>, off by default) follows
+        the RISC-V hints: a <C>jal</C> or <C>jalr</C> that writes <C>ra</C> or <C>t0</C> pushes the return
+        address, and a <C>jalr</C> that reads one of them without writing it pops and predicts that address. A full
+        stack overwrites its oldest entry, so recursion deeper than the stack mispredicts the outermost returns.
+      </p>
+      <p>
+        Fetch updates the history and the stack speculatively, with the predicted outcome. Each fetched instruction
+        keeps a copy of the history and the stack pointer from before it. When a branch turns out mispredicted, both
+        go back to that branch's copy and are updated again with what it really did. As in hardware, the stack restores
+        its pointer and its top entry. That is exact for the two wrong-path instructions a misprediction squashes.
+        The counters and the BTB learn in EX, once the branch has resolved.
+      </p>
+      <PredictorDemo />
+      <Try example="predictors">Gshare and the return-address stack</Try>
+      <Try example="branches">Compare the predictors on nested loops</Try>
 
       <H2 id="retirement">Retirement and statistics</H2>
       <p>
@@ -457,7 +484,7 @@ pid 2 (summer.asm): exit, exit code 0, 1007 instructions
       </p>
       <p>
         A context switch saves the registers and PC, flushes the pipeline and resets the branch predictor, since every
-        process's code starts at 0 and the predictor is indexed by PC alone. With virtual memory it also costs
+        process's code starts at 0 and the predictor is indexed by PC alone (the history and the return-address stack are cleared too). With virtual memory it also costs
         <C> --switch-cycles</C>; on ideal memory only the pipeline refill.
       </p>
 
@@ -582,8 +609,10 @@ function Cli() {
       <Table head={['Option', 'Default', 'Meaning']} rows={[
         [<C>--single-cycle</C>, 'off', 'One instruction per cycle instead of the 5-stage pipeline. Also --no-pipeline.'],
         [<C>--no-forwarding</C>, 'off', 'Pipeline without forwarding paths.'],
-        [<C>--predictor P</C>, <C>2bit</C>, <><C>static</C>, <C>1bit</C> or <C>2bit</C>.</>],
+        [<C>--predictor P</C>, <C>2bit</C>, <><C>static</C>, <C>1bit</C>, <C>2bit</C> or <C>gshare</C>.</>],
         [<C>--btb N</C>, '16', 'Branch target buffer entries.'],
+        [<C>--history N</C>, '8', 'Gshare history bits, 1 to 16; the table has 2^N counters.'],
+        [<C>--ras N</C>, '0', 'Return-address stack entries, 0 to 64; 0 turns it off.'],
         [<C>--max-cycles N</C>, '10000000', 'Stop a runaway program (exit status 3).'],
         [<C>--break [PID:]ADDR</C>, '–', 'Pause when the instruction at ADDR is fetched, in process PID if given (any process otherwise). Repeatable.'],
       ]} />

@@ -31,7 +31,15 @@
 namespace rv {
 
 enum class CpuModel { Pipelined, SingleCycle };
-enum class PredictorKind { Static, OneBit, TwoBit };   // Static: always predict not taken
+// Direction predictors. Static always predicts not taken. OneBit / TwoBit keep a counter in each BTB entry, so
+// a branch's prediction depends on its own past only. Gshare keeps the BTB for targets and takes directions from
+// a pattern history table of 2-bit counters indexed by pc XOR the global history of recent branch outcomes, so a
+// branch can learn patterns that depend on what other branches (or its own last few runs) did.
+enum class PredictorKind { Static, OneBit, TwoBit, Gshare };
+const char *predictorName(PredictorKind k);                  // "static", "1bit", "2bit", "gshare"
+bool parsePredictor(const std::string &s, PredictorKind &out);
+const unsigned kMaxHistoryBits = 16;
+const unsigned kMaxRasEntries = 64;
 
 // How the kernel picks the next process. Time slices are counted in retired instructions (vm.quantum),
 // so a schedule does not depend on pipeline timing unless a process sleeps.
@@ -66,6 +74,8 @@ struct MachineConfig {
     bool forwarding = true;
     PredictorKind predictor = PredictorKind::TwoBit;
     unsigned btbEntries = 16;
+    unsigned historyBits = 8;          // gshare: global history length; the PHT has 2^historyBits counters
+    unsigned rasEntries = 0;           // return-address stack depth; 0 = off (returns use the BTB)
     bool virtualMemory = false;
     vmm::Config vm;                    // paging parameters (virtualMemory), stack / heap sizes (always)
     uint64_t maxCycles = 10000000;
@@ -88,6 +98,8 @@ struct Stats {
     uint64_t forwardMemWbMem = 0;       // MEM/WB -> MEM (store data)
     uint64_t mispredictions = 0;        // branches / jumps whose next pc was predicted wrongly
     uint64_t controlStallCycles = 0;    // cycles lost to those (2 per misprediction)
+    uint64_t returns = 0;               // jumps that return through a link register (jalr x0, 0(ra))
+    uint64_t returnMispredictions = 0;
     uint64_t branchesTaken = 0;
     uint64_t vmStallCycles = 0;         // pipeline frozen by page walks, fault service, context switches
     uint64_t cacheStallCycles = 0;      // pipeline frozen by cache misses, write-backs and write-through stores
@@ -117,6 +129,11 @@ struct Slot {
     uint32_t result = 0;               // value written to rd
     bool mispredicted = false;
     bool btbHit = false;               // the predictor held an entry for this pc at fetch
+    bool fromRas = false;              // the predicted target came from the return-address stack
+    unsigned pht = 0;                  // gshare: the PHT counter used for the prediction
+    uint32_t history = 0;              // gshare: the global history at fetch, before this instruction
+    unsigned rasTop = 0, rasCount = 0; // return-address stack pointer at fetch, before this instruction
+    uint32_t rasSaved = 0;             // and its top entry (see BranchPredictor)
 };
 
 enum class Stage { IF, ID, EX, MEM, WB };
@@ -158,6 +175,12 @@ struct PredictorEvent {
     bool hit = false;                  // the BTB held an entry for this pc when it was fetched
     bool taken = false;
     bool mispredicted = false;
+    bool branch = false;               // a conditional branch (else a jump)
+    bool fromRas = false;              // a return predicted from the return-address stack
+    bool isReturn = false;
+    bool gshare = false;
+    unsigned pht = 0;                  // gshare: PHT counter updated
+    uint32_t history = 0;              // gshare: history used to index it
 };
 
 // What happened in the last step, for visualisation.
@@ -181,21 +204,49 @@ struct CycleInfo {
     CacheAccess icache, dcache;        // cache accesses this cycle (when the caches are on)
 };
 
+// Branch prediction at fetch. The instruction is decoded in IF here, so the predictor knows whether it is a
+// branch, a call or a return (real hardware keeps predecode bits for this).
+//   BTB:  direct-mapped, tagged by pc; holds the last target (and, for 1bit / 2bit, the direction counter).
+//   PHT:  gshare's 2-bit counters, indexed by (pc / 4) XOR history.
+//   RAS:  a circular stack of return addresses: a call (jal / jalr writing ra or t0) pushes pc + 4, a return
+//         (jalr reading ra or t0, writing neither) pops, as in the RISC-V spec's hint table.
+// The history and the stack are updated speculatively at fetch, with the predicted outcome. Each fetched slot
+// remembers the state before it; when a branch in EX turns out mispredicted, that state is restored and the
+// branch's real outcome applied, and when an instruction traps, its state is restored before it runs again.
+// Like real hardware, the stack restores its pointer and only the top entry, which is exact for the two
+// wrong-path instructions a misprediction squashes. The counters and the BTB are trained in EX.
 class BranchPredictor {
 public:
     struct Entry { bool valid = false; uint32_t pc = 0, target = 0; uint8_t counter = 0; };
-    BranchPredictor(PredictorKind kind, unsigned entries);
-    uint32_t predict(uint32_t pc) const;                       // next pc
-    void update(uint32_t pc, bool taken, uint32_t target);
+    BranchPredictor(PredictorKind kind, unsigned entries, unsigned historyBits, unsigned rasEntries);
+    void predict(Slot &s);                                     // sets s.predicted, btbHit, fromRas and the checkpoint
+    void resolve(const Slot &s, bool mispredicted);            // s in EX: train, and repair on a misprediction
+    void restore(const Slot &s);                               // s trapped: back to its checkpoint
+    void checkpoint(Slot &s) const;                            // record the state before s (every fetched slot)
     unsigned indexOf(uint32_t pc) const { return (pc >> 2) % static_cast<unsigned>(table_.size()); }
+    unsigned phtIndex(uint32_t pc, uint32_t history) const { return ((pc >> 2) ^ history) & (static_cast<unsigned>(pht_.size()) - 1); }
     bool holds(uint32_t pc) const;                             // an entry for exactly this pc exists
     void reset();
     const std::vector<Entry> &entries() const { return table_; }
+    const std::vector<uint8_t> &pht() const { return pht_; }
+    uint32_t history() const { return history_; }
+    unsigned historyBits() const { return historyBits_; }
+    std::vector<uint32_t> ras() const;                         // top first
+    unsigned rasEntries() const { return static_cast<unsigned>(ras_.size()); }
     PredictorKind kind() const { return kind_; }
+    static bool isCall(const Inst &in);
+    static bool isReturn(const Inst &in);
 private:
     PredictorKind kind_;
     std::vector<Entry> table_;
+    unsigned historyBits_;
+    std::vector<uint8_t> pht_;
+    uint32_t history_ = 0;
+    std::vector<uint32_t> ras_;
+    unsigned top_ = 0, count_ = 0;                             // next free slot, entries held
     bool predictTaken(const Entry &e) const;
+    void stackOps(const Inst &in, uint32_t pc, uint32_t *popped);
+    void rewind(const Slot &s);
 };
 
 enum class Status { Running, Finished, Breakpoint, CycleLimit };

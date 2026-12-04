@@ -44,7 +44,7 @@ The simulator itself is a dark, high-density workbench, with a light theme avail
   - *Virtual memory:* physical frames with replacement metadata and the next victim, the TLB with hit and miss flashes, and the page table.
   - *Cache:* the instruction and data caches line by line (tag, valid, dirty, replacement order), each access split into tag, set index and offset with its hit or miss, eviction and cost, and hit rates and stall cycles.
   - *Processes:* every process with its state, nice value, CPU share, and waiting, response and turnaround times; a timeline of turns, sleeps and idle time; and a switch between the round-robin, FCFS, priority, CFS, MLFQ and EEVDF schedulers that re-runs the programs so policies can be compared.
-  - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor table with accuracy.
+  - *Analytics:* CPI, IPC, instruction mix, hazard and forwarding counts, and the branch predictor (BTB, gshare's history and counters, the return-address stack) with accuracy.
   - *Events:* a filterable kernel event log with JSON export; clicking an event opens its address in Memory.
 
 More features:
@@ -169,6 +169,7 @@ build/rvsim examples/cache.asm --dcache 1024:16:1     # the whole matrix fits
   - Without forwarding, a dependent instruction waits in ID until its producer writes back.
   - Branches and jumps resolve in EX. A misprediction costs 2 cycles.
   - The branch predictor is a direct-mapped branch target buffer (`--btb`, default 16 entries) with 2-bit counters. `--predictor 1bit` and `--predictor static` (always not taken) are the alternatives.
+  - `--predictor gshare` takes directions from 2^N two-bit counters indexed by the PC XOR the last N branch outcomes (`--history N`, default 8); the BTB then only supplies targets. `--ras N` adds a return-address stack that predicts `ret` from the matching call. The history and the stack are updated speculatively at fetch and repaired when a branch is mispredicted. `examples/predictors.asm` shows both: 133 mispredictions with the 2-bit default, 13 with `--predictor gshare --ras 8`.
   - Instructions are counted when they retire, so wrong-path work never shows up in the statistics.
   - Every trap is taken when the instruction reaches MEM, so traps are precise.
 - **Single-cycle** (`--single-cycle`): one instruction per cycle. It uses the same decoder, ALU and memory system as the pipeline.

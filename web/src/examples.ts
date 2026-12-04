@@ -42,6 +42,12 @@ const META: Record<string, Meta> = {
     topics: ['Branch prediction'],
     options: { predictor: '2bit' },
   },
+  predictors: {
+    title: 'Gshare and the return-address stack',
+    summary: 'An alternating branch a 2-bit counter gets wrong half the time, and a function called from two places, so the BTB always mispredicts its return.',
+    topics: ['Branch prediction'],
+    options: { predictor: 'gshare', rasEntries: 8 },
+  },
   cache: {
     title: 'Cache locality',
     summary: 'A matrix summed by rows (1 miss per 4 loads) and by columns (every load misses) through a 256-byte direct-mapped cache.',
@@ -66,7 +72,7 @@ const META: Record<string, Meta> = {
     options: { virtualMemory: true, frames: 4, pageSize: 256, policy: 'lru' },
   },
 }
-const ORDER = ['hazards', 'loop', 'fibonacci', 'bubblesort', 'branches', 'cache', 'factorial', 'syscalls', 'paging']
+const ORDER = ['hazards', 'loop', 'fibonacci', 'bubblesort', 'branches', 'predictors', 'cache', 'factorial', 'syscalls', 'paging']
 
 export interface Example extends Meta {
   id: string
@@ -127,6 +133,8 @@ export function optionFlags(o: Partial<Options> | undefined): string[] {
   if (o.model === 'single-cycle') f.push('--single-cycle')
   if (o.forwarding === false) f.push('--no-forwarding')
   if (o.predictor) f.push(`--predictor ${o.predictor}`)
+  if (o.historyBits) f.push(`--history ${o.historyBits}`)
+  if (o.rasEntries) f.push(`--ras ${o.rasEntries}`)
   if (o.icache) f.push(`--icache ${o.icacheSize}:${o.icacheBlock}:${o.icacheWays}`)
   if (o.dcache) f.push(`--dcache ${o.dcacheSize}:${o.dcacheBlock}:${o.dcacheWays}`)
   if (o.virtualMemory) {
