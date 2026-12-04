@@ -41,6 +41,7 @@ void writeStats(Json &j, const Stats &s) {
         .field("forwardExMem", s.forwardExMem).field("forwardMemWbEx", s.forwardMemWbEx).field("forwardMemWbMem", s.forwardMemWbMem)
         .field("mispredictions", s.mispredictions).field("controlStallCycles", s.controlStallCycles)
         .field("returns", s.returns).field("returnMispredictions", s.returnMispredictions)
+        .field("interrupts", s.interrupts).field("serializeCycles", s.serializeCycles)
         .field("vmStallCycles", s.vmStallCycles).field("cacheStallCycles", s.cacheStallCycles).field("traps", s.traps).field("contextSwitches", s.contextSwitches)
         .field("idleCycles", s.idleCycles)
         .endObject();
@@ -167,6 +168,7 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     if (c.predictor == PredictorKind::Gshare) j.field("historyBits", c.historyBits);
     j.field("rasEntries", c.rasEntries)
         .field("virtualMemory", c.virtualMemory)
+        .field("bare", c.bare)
         .field("scheduler", schedPolicyName(c.sched)).field("quantum", c.vm.quantum);
     const std::pair<const char *, const CacheConfig *> configs[] = {{"icache", &c.icache}, {"dcache", &c.dcache}};
     for (const auto &cc : configs)
@@ -179,6 +181,13 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
     }
     j.endObject();
     writeStats(j, m.stats());
+    if (c.bare) {
+        const CsrState &r = m.csrs();
+        j.key("machine").beginObject().field("priv", r.priv == Priv::Machine ? "M" : "U")
+            .field("mstatus", r.mstatus).field("mtvec", r.mtvec).field("mscratch", r.mscratch).field("mepc", r.mepc)
+            .field("mcause", r.mcause).field("mtval", r.mtval).field("mie", r.mie).field("mip", m.csrValue(csr::MIP))
+            .field("mtime", m.mtime()).field("mtimecmp", r.mtimecmp).field("msip", r.msip).endObject();
+    }
 
     j.key("readyQueue").beginArray();   // ready processes in arrival order (the running one is not in it)
     for (int pid : m.readyQueue()) j.value(pid);
@@ -248,6 +257,9 @@ std::string cycleJson(const CycleInfo &ci) {
     Json j;
     j.beginObject().field("cycle", ci.cycle).field("pid", ci.pid).field("pc", ci.pc);
     if (ci.breakpoint) j.field("breakpoint", true);
+    if (ci.bare) j.field("priv", ci.priv == Priv::Machine ? "M" : "U");
+    if (ci.interrupt) j.field("interrupt", true);
+    if (ci.serialized) j.field("serialized", true);
     j.key("stages").beginObject();
     for (int s = 0; s < 5; s++) {
         j.key(stageName(static_cast<Stage>(s)));

@@ -580,6 +580,22 @@ private:
         putWord(st, encode(op, rd, rs1, rs2, static_cast<int32_t>(imm)));
     }
 
+    // A CSR operand: a name (mstatus, mepc, cycle, ...) or a number 0..0xFFF.
+    int64_t csrOperand(const std::string &tok) {
+        int n = csrNumber(tok);
+        if (n >= 0) return n;
+        int64_t v = 0;
+        try { v = eval(tok); } catch (const AsmError &) { throw AsmError("unknown CSR '" + tok + "'"); }
+        if (v < 0 || v > 0xFFF) throw AsmError("CSR number " + tok + " is out of range (0..0xFFF)");
+        return v;
+    }
+
+    int64_t uimm5(const std::string &tok, const std::string &n) {
+        int64_t v = eval(tok);
+        if (v < 0 || v > 31) throw AsmError(n + ": immediate " + tok + " is out of range (0..31)");
+        return v;
+    }
+
     int64_t target(const Statement &st, const std::string &tok, uint32_t pc) {
         (void)st;
         return eval(tok) - static_cast<int64_t>(pc);
@@ -649,6 +665,22 @@ private:
         if (n == "call") { arity(st, 1, "call label"); return put(st, Op::Jal, 1, 0, 0, target(st, a[0], pc)); }
         if (n == "jr") { arity(st, 1, "jr rs"); return put(st, Op::Jalr, 0, reg(a[0]), 0, 0); }
         if (n == "ret") { arity(st, 0, "ret"); return put(st, Op::Jalr, 0, 1, 0, 0); }
+        if (n == "csrr") { arity(st, 2, "csrr rd, csr"); return put(st, Op::Csrrs, reg(a[0]), 0, 0, csrOperand(a[1])); }
+        struct CsrPseudo { const char *name; Op op; bool imm; };
+        static const CsrPseudo cp[] = {{"csrw", Op::Csrrw, false}, {"csrs", Op::Csrrs, false}, {"csrc", Op::Csrrc, false},
+                                       {"csrwi", Op::Csrrwi, true}, {"csrsi", Op::Csrrsi, true}, {"csrci", Op::Csrrci, true}};
+        for (const CsrPseudo &c : cp) {
+            if (n == c.name) {
+                arity(st, 2, c.imm ? "csr, uimm5" : "csr, rs");
+                return put(st, c.op, 0, c.imm ? static_cast<int>(uimm5(a[1], n)) : reg(a[1]), 0, csrOperand(a[0]));
+            }
+        }
+        struct Counter { const char *name; unsigned csr; };
+        static const Counter ctr[] = {{"rdcycle", csr::CYCLE}, {"rdcycleh", csr::CYCLEH}, {"rdtime", csr::TIME},
+                                      {"rdtimeh", csr::TIMEH}, {"rdinstret", csr::INSTRET}, {"rdinstreth", csr::INSTRETH}};
+        for (const Counter &c : ctr) {
+            if (n == c.name) { arity(st, 1, "rd"); return put(st, Op::Csrrs, reg(a[0]), 0, 0, c.csr); }
+        }
 
         // ---- real instructions
         Op op = opFromName(n);
@@ -691,6 +723,12 @@ private:
                 }
                 arity(st, 3, "rd, rs1, imm");
                 return put(st, op, reg(a[0]), reg(a[1]), 0, eval(a[2]));
+            case Format::Csr:
+                arity(st, 3, "rd, csr, rs1");
+                return put(st, op, reg(a[0]), reg(a[2]), 0, csrOperand(a[1]));
+            case Format::CsrI:
+                arity(st, 3, "rd, csr, uimm5");
+                return put(st, op, reg(a[0]), static_cast<int>(uimm5(a[2], n)), 0, csrOperand(a[1]));
             case Format::None:
                 if (op != Op::Fence) arity(st, 0, n.c_str());
                 return put(st, op, 0, 0, 0, 0);

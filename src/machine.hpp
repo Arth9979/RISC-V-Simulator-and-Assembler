@@ -67,6 +67,45 @@ const char *schedPolicyName(SchedPolicy p);                  // "rr", "fcfs", "p
 bool parseSchedPolicy(const std::string &s, SchedPolicy &out);
 uint32_t niceWeight(int nice);                                // Linux's sched_prio_to_weight, nice -20 .. 19
 
+// Machine mode. By default the simulator's built-in (C++) kernel runs every program as a user process:
+// ecall is a system call it serves, and of the CSRs only the user counters (cycle, time, instret) can be
+// read. With `bare`, the program owns the whole machine instead: it starts in machine mode at address 0,
+// and every trap - ecall, illegal instruction, access fault, misaligned access, timer interrupt - goes to
+// the handler at mtvec, as on real hardware. It can drop to user mode with mret. Demand paging stays
+// invisible underneath (the program's address space is its physical memory). ebreak still pauses the
+// simulator, and running off the end of the code still finishes.
+//
+// Memory-mapped devices (machine mode only, and only with `bare`):
+//   0x02000000  msip         bit 0 raises a machine software interrupt     (CLINT layout)
+//   0x02004000  mtimecmp     64 bits: the timer interrupt is pending while mtime >= mtimecmp
+//   0x0200BFF8  mtime        64 bits, read-only here: the cycle count
+//   0x03000000  console      a byte stored here is printed
+//   0x03000004  halt         a word stored here stops the machine with that exit code
+enum class Priv : uint8_t { User = 0, Machine = 3 };
+namespace mmio {
+const uint32_t MSIP = 0x02000000, MTIMECMP = 0x02004000, MTIME = 0x0200BFF8;
+const uint32_t CONSOLE = 0x03000000, HALT = 0x03000004;
+}
+namespace mstatus {
+const uint32_t MIE = 1u << 3, MPIE = 1u << 7, MPP = 3u << 11, MPRV = 1u << 17;
+}
+const uint32_t MIP_MSIP = 1u << 3, MIP_MTIP = 1u << 7, MIP_MEIP = 1u << 11;
+
+// Machine-mode state.
+struct CsrState {
+    Priv priv = Priv::Machine;
+    uint32_t mstatus = 0, mtvec = 0, mscratch = 0, mepc = 0, mcause = 0, mtval = 0, mie = 0, satp = 0;
+    bool msip = false;                 // software interrupt pending (the CLINT's msip register)
+    uint64_t mtimecmp = ~0ull;
+};
+// mcause values
+namespace cause {
+const uint32_t MISALIGNED_FETCH = 0, FETCH_ACCESS = 1, ILLEGAL = 2, BREAKPOINT = 3, MISALIGNED_LOAD = 4,
+               LOAD_ACCESS = 5, MISALIGNED_STORE = 6, STORE_ACCESS = 7, ECALL_U = 8, ECALL_M = 11;
+const uint32_t INTERRUPT = 0x80000000u, SOFTWARE = INTERRUPT | 3, TIMER = INTERRUPT | 7;
+}
+std::string causeName(uint32_t mcause);
+
 struct MachineConfig {
     CacheConfig icache, dcache;        // off unless enabled
     uint32_t memoryCycles = 20;        // main-memory latency: a cache miss, a dirty write-back, a write-through store
@@ -77,6 +116,7 @@ struct MachineConfig {
     unsigned historyBits = 8;          // gshare: global history length; the PHT has 2^historyBits counters
     unsigned rasEntries = 0;           // return-address stack depth; 0 = off (returns use the BTB)
     bool virtualMemory = false;
+    bool bare = false;                 // the program runs in machine mode and handles its own traps (see above)
     vmm::Config vm;                    // paging parameters (virtualMemory), stack / heap sizes (always)
     uint64_t maxCycles = 10000000;
     SchedPolicy sched = SchedPolicy::RoundRobin;
@@ -105,7 +145,9 @@ struct Stats {
     uint64_t cacheStallCycles = 0;      // pipeline frozen by cache misses, write-backs and write-through stores
     uint64_t traps = 0;
     uint64_t contextSwitches = 0;
-    uint64_t idleCycles = 0;            // no process ready: every live one was asleep
+    uint64_t idleCycles = 0;            // no process ready (every live one asleep), or waiting in wfi
+    uint64_t interrupts = 0;            // timer and software interrupts taken
+    uint64_t serializeCycles = 0;       // younger instructions squashed behind CSR instructions, mret and wfi
     double cpi() const { return instructions ? double(cycles) / double(instructions) : 0.0; }
 };
 
@@ -145,7 +187,7 @@ struct Forward {
     uint32_t value;
 };
 
-enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint, Sleep, Wake, Idle, Level };
+enum class EventKind : uint8_t { PageFault, Eviction, Syscall, ContextSwitch, Kill, Exit, Breakpoint, Sleep, Wake, Idle, Level, Trap };
 const char *eventKindName(EventKind k);
 
 // A kernel event, for the event log.
@@ -199,6 +241,10 @@ struct CycleInfo {
     // For the datapath view (pipeline only):
     bool pipelined = false;
     bool trapTaken = false;            // the instruction in MEM trapped: the pipeline was squashed
+    bool interrupt = false;            // an interrupt was taken before the instruction in MEM
+    bool serialized = false;           // a CSR instruction, mret or wfi in MEM squashed the younger ones
+    bool bare = false;                 // machine mode is on (MachineConfig::bare)
+    Priv priv = Priv::User;            // privilege level after this step
     uint32_t exReadA = 0, exReadB = 0; // rs1 / rs2 values held in ID/EX, before forwarding
     uint32_t memReadB = 0;             // store data held in EX/MEM, before MEM/WB -> MEM forwarding
     CacheAccess icache, dcache;        // cache accesses this cycle (when the caches are on)
@@ -323,8 +369,23 @@ public:
     const BranchPredictor &predictor() const { return bp_; }
     const Cache *icache() const { return icache_.get(); }
     const Cache *dcache() const { return dcache_.get(); }
+    const CsrState &csrs() const { return csr_; }
+    uint64_t mtime() const { return clock(); }
+    uint32_t csrValue(unsigned number) const;      // what a csrr would read in machine mode (0 if unknown)
 
 private:
+    CsrState csr_;
+    bool halted_ = false;              // the halt device was written during this step
+    int haltCode_ = 0;
+    bool csrReadable(unsigned number) const;
+    // CSR instructions, mret and wfi, in MEM. Sets s.result (the old CSR value) and the next pc; returns
+    // Trap::Illegal when not allowed.
+    Trap systemOp(Slot &s, uint32_t &nextPc);
+    uint32_t pendingInterrupt() const;  // mcause of the interrupt to take now, or 0
+    void enterTrap(uint32_t pc, uint32_t mcause, uint32_t mtval);
+    bool isMmio(uint32_t addr) const;
+    bool mmioAccess(Slot &s, uint32_t storeData);   // false: access fault
+    void finishHalt(const Slot &s);
     std::unique_ptr<Cache> icache_, dcache_;
     uint64_t pendingCacheStall_ = 0;
     void invalidateFrame(uint32_t frame);   // a frame now holds another page

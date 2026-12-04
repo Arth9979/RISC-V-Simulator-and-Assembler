@@ -57,6 +57,14 @@ const OpInfo kOps[] = {
     {"fence", Format::None, Kind::Alu, 0x0F, 0, 0},
     {"ecall", Format::None, Kind::System, 0x73, 0, 0},
     {"ebreak", Format::None, Kind::System, 0x73, 0, 0},
+    {"csrrw", Format::Csr, Kind::System, 0x73, 1, 0},
+    {"csrrs", Format::Csr, Kind::System, 0x73, 2, 0},
+    {"csrrc", Format::Csr, Kind::System, 0x73, 3, 0},
+    {"csrrwi", Format::CsrI, Kind::System, 0x73, 5, 0},
+    {"csrrsi", Format::CsrI, Kind::System, 0x73, 6, 0},
+    {"csrrci", Format::CsrI, Kind::System, 0x73, 7, 0},
+    {"mret", Format::None, Kind::System, 0x73, 0, 0},
+    {"wfi", Format::None, Kind::System, 0x73, 0, 0},
 };
 static_assert(sizeof(kOps) / sizeof(kOps[0]) == static_cast<size_t>(Op::Count_), "kOps must match Op");
 
@@ -114,6 +122,9 @@ Inst decode(uint32_t w) {
         case 0x73:
             if (w == 0x00000073u) op = Op::Ecall;
             else if (w == 0x00100073u) op = Op::Ebreak;
+            else if (w == 0x30200073u) op = Op::Mret;
+            else if (w == 0x10500073u) op = Op::Wfi;
+            else if (f3 != 0 && f3 != 4) op = findOp(opcode, f3, 0, false);
             break;
         default: break;
     }
@@ -141,6 +152,8 @@ Inst decode(uint32_t w) {
             in.imm = signExtend(((w >> 31) << 20) | (((w >> 12) & 0xFF) << 12) | (((w >> 20) & 1) << 11) |
                                     (((w >> 21) & 0x3FF) << 1), 21);
             break;
+        case Format::Csr:
+        case Format::CsrI: in.rd = rd; in.rs1 = rs1; in.imm = static_cast<int32_t>(w >> 20); break;
         case Format::None: break;
     }
     return in;
@@ -149,7 +162,7 @@ Inst decode(uint32_t w) {
 bool readsRs1(Op op) {
     switch (info(op).format) {
         case Format::R: case Format::I: case Format::Shift: case Format::Load:
-        case Format::S: case Format::B: case Format::Jalr: return true;
+        case Format::S: case Format::B: case Format::Jalr: case Format::Csr: return true;
         default: return false;
     }
 }
@@ -162,7 +175,7 @@ bool readsRs2(Op op) {
 bool writesRd(Op op) {
     switch (info(op).format) {
         case Format::R: case Format::I: case Format::Shift: case Format::Load:
-        case Format::U: case Format::J: case Format::Jalr: return true;
+        case Format::U: case Format::J: case Format::Jalr: case Format::Csr: case Format::CsrI: return true;
         default: return false;
     }
 }
@@ -206,12 +219,15 @@ Control control(Op op) {
     if (k == Kind::Store) { c.aluOp = "ADD"; c.memWrite = true; }
     if (k == Kind::Branch) c.branch = true;
     if (k == Kind::Jump) { c.jump = true; c.result = ResultSrc::PcPlus4; }
+    if (info(op).format == Format::Csr || info(op).format == Format::CsrI) c.result = ResultSrc::Csr;
     return c;
 }
 
 const char *srcAName(SrcA s) { return s == SrcA::Rs1 ? "rs1" : s == SrcA::Pc ? "pc" : "zero"; }
 const char *srcBName(SrcB s) { return s == SrcB::Rs2 ? "rs2" : "imm"; }
-const char *resultSrcName(ResultSrc r) { return r == ResultSrc::Alu ? "alu" : r == ResultSrc::Mem ? "mem" : "pc+4"; }
+const char *resultSrcName(ResultSrc r) {
+    return r == ResultSrc::Alu ? "alu" : r == ResultSrc::Mem ? "mem" : r == ResultSrc::Csr ? "csr" : "pc+4";
+}
 
 uint32_t aluOutput(const Inst &in, uint32_t pc, uint32_t a, uint32_t b) {
     switch (in.op) {
@@ -220,6 +236,8 @@ uint32_t aluOutput(const Inst &in, uint32_t pc, uint32_t a, uint32_t b) {
         case Op::Bltu: case Op::Bgeu: return a < b;
         case Op::Jalr: return a + static_cast<uint32_t>(in.imm);
         case Op::Jal: case Op::Fence: case Op::Ecall: case Op::Ebreak: case Op::Illegal: return 0;
+        case Op::Csrrw: case Op::Csrrs: case Op::Csrrc: case Op::Csrrwi: case Op::Csrrsi: case Op::Csrrci:
+        case Op::Mret: case Op::Wfi: return 0;
         default: {
             ExecResult r = execute(in, pc, a, b);
             return kindOf(in.op) == Kind::Load || kindOf(in.op) == Kind::Store ? r.addr : r.value;
@@ -298,6 +316,9 @@ ExecResult execute(const Inst &in, uint32_t pc, uint32_t a, uint32_t b) {
             break;
         case Op::Remu: r.value = b == 0 ? a : a % b; break;
         case Op::Fence: case Op::Ecall: case Op::Ebreak: case Op::Illegal: case Op::Count_: break;
+        // CSR instructions, mret and wfi read and write machine state, so the machine runs them (in MEM).
+        case Op::Csrrw: case Op::Csrrs: case Op::Csrrc: case Op::Csrrwi: case Op::Csrrsi: case Op::Csrrci:
+        case Op::Mret: case Op::Wfi: break;
     }
     if (info(in.op).kind == Kind::Branch && r.taken) r.nextPc = pc + imm;
     return r;
@@ -322,10 +343,14 @@ uint32_t encode(Op op, unsigned rd, unsigned rs1, unsigned rs2, int32_t imm) {
         case Format::J:
             return o.opcode | (rd << 7) | (((u >> 12) & 0xFF) << 12) | (((u >> 11) & 1) << 20) |
                    (((u >> 1) & 0x3FF) << 21) | (((u >> 20) & 1) << 31);
+        case Format::Csr:
+        case Format::CsrI: return base | (rd << 7) | (rs1 << 15) | ((u & 0xFFF) << 20);
         case Format::None:
             if (op == Op::Ecall) return 0x00000073u;
             if (op == Op::Ebreak) return 0x00100073u;
             if (op == Op::Fence) return 0x0FF0000Fu;   // fence iorw, iorw
+            if (op == Op::Mret) return 0x30200073u;
+            if (op == Op::Wfi) return 0x10500073u;
             return 0;
     }
     return 0;
@@ -338,8 +363,35 @@ bool immFits(Op op, int64_t imm) {
         case Format::B: return imm >= -4096 && imm <= 4094 && (imm & 1) == 0;
         case Format::J: return imm >= -(1 << 20) && imm <= (1 << 20) - 2 && (imm & 1) == 0;
         case Format::U: return (imm & 0xFFF) == 0 && imm >= -(1ll << 31) && imm <= 0xFFFFF000ll;
+        case Format::Csr: case Format::CsrI: return imm >= 0 && imm <= 0xFFF;
         default: return true;
     }
+}
+
+namespace {
+const struct { const char *name; unsigned number; } kCsrs[] = {
+    {"satp", csr::SATP},
+    {"mstatus", csr::MSTATUS}, {"misa", csr::MISA}, {"mie", csr::MIE}, {"mtvec", csr::MTVEC},
+    {"mscratch", csr::MSCRATCH}, {"mepc", csr::MEPC}, {"mcause", csr::MCAUSE}, {"mtval", csr::MTVAL}, {"mip", csr::MIP},
+    {"mcycle", csr::MCYCLE}, {"minstret", csr::MINSTRET}, {"mcycleh", csr::MCYCLEH}, {"minstreth", csr::MINSTRETH},
+    {"cycle", csr::CYCLE}, {"time", csr::TIME}, {"instret", csr::INSTRET},
+    {"cycleh", csr::CYCLEH}, {"timeh", csr::TIMEH}, {"instreth", csr::INSTRETH},
+    {"mvendorid", csr::MVENDORID}, {"marchid", csr::MARCHID}, {"mimpid", csr::MIMPID}, {"mhartid", csr::MHARTID},
+};
+}
+
+std::string csrName(unsigned number) {
+    for (const auto &c : kCsrs)
+        if (c.number == number) return c.name;
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "0x%x", number & 0xFFF);
+    return buf;
+}
+
+int csrNumber(const std::string &name) {
+    for (const auto &c : kCsrs)
+        if (name == c.name) return static_cast<int>(c.number);
+    return -1;
 }
 
 std::string regName(unsigned r, bool abi) {
@@ -370,6 +422,10 @@ std::string disassemble(const Inst &in, uint32_t pc, bool abi) {
             std::snprintf(buf, sizeof buf, "%s %s, 0x%x", o.name, R(in.rd).c_str(),
                           static_cast<unsigned>(pc + static_cast<uint32_t>(in.imm)));
             return buf;
+        case Format::Csr:
+            return std::string(o.name) + " " + R(in.rd) + ", " + csrName(static_cast<unsigned>(in.imm)) + ", " + R(in.rs1);
+        case Format::CsrI:
+            return std::string(o.name) + " " + R(in.rd) + ", " + csrName(static_cast<unsigned>(in.imm)) + ", " + std::to_string(in.rs1);
         case Format::None:
             if (in.op == Op::Illegal) {
                 std::snprintf(buf, sizeof buf, ".word 0x%08x", static_cast<unsigned>(in.raw));
