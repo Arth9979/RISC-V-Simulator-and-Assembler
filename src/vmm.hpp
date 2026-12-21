@@ -144,6 +144,22 @@ struct FaultResult {
     uint32_t frame = 0;         // frame the page was loaded into
 };
 
+// One translation of a virtual address, for visualisation: what commit() did with it, or, when the page was
+// not resident, what the kernel's fault handler did (the instruction then restarts and translates again).
+struct Translation {
+    bool valid = false;
+    char type = 'R';            // R read, W write, F instruction fetch
+    uint32_t vaddr = 0, vpn = 0;
+    char tlb = 'N';             // H hit, M miss (page table walked, entry filled), N no TLB
+    int tlbSlot = -1;           // the TLB entry hit or filled
+    uint32_t frame = 0, paddr = 0;
+    uint32_t cycles = 0;        // extra cycles: the walk, or the fault service
+    bool fault = false;         // the page was not resident: loaded into frame
+    int evictedPid = -1;        // fault: the page evicted to make room, if any
+    uint32_t evictedVpn = 0;
+    bool evictedDirty = false;
+};
+
 class VMM {
 public:
     explicit VMM(const Config &cfg);
@@ -164,7 +180,8 @@ public:
 
     // ---- translation and access
     Fault check(int pid, uint32_t vaddr, Access type) const;                // pure
-    uint32_t commit(int pid, uint32_t vaddr, Access type);                  // returns extra cycles (TLB walk)
+    uint32_t commit(int pid, uint32_t vaddr, Access type,
+                    Translation *out = nullptr);                            // returns extra cycles (TLB walk)
     FaultResult handleFault(int pid, uint32_t vaddr, Access type,
                             int pinPid = -1, uint32_t pinVpn = 0);          // kernel page-fault handler
     // Full access with fault servicing; false if the process would have been killed (see *fatal).
@@ -250,8 +267,8 @@ private:
     void log(const std::string &s);
     void tlbInvalidate(int pid, uint32_t vpn);
     void tlbInvalidatePid(int pid);
-    bool tlbLookup(int pid, uint32_t vpn);
-    void tlbInsert(int pid, uint32_t vpn, uint32_t frame);
+    int tlbLookup(int pid, uint32_t vpn);                   // the entry's slot, -1 on a miss
+    int tlbInsert(int pid, uint32_t vpn, uint32_t frame);   // the slot filled
     uint32_t pickVictim(int pinPid, uint32_t pinVpn);
     void evictFrame(uint32_t frame, FaultResult &res);
     void freeFramesOf(int pid);

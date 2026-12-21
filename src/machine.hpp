@@ -248,6 +248,9 @@ struct CycleInfo {
     uint32_t exReadA = 0, exReadB = 0; // rs1 / rs2 values held in ID/EX, before forwarding
     uint32_t memReadB = 0;             // store data held in EX/MEM, before MEM/WB -> MEM forwarding
     CacheAccess icache, dcache;        // cache accesses this cycle (when the caches are on)
+    // Virtual memory only: how the instruction in MEM translated its fetch address and its data address
+    // (or the page fault one of them took). The references are counted in MEM, where they cannot be undone.
+    vmm::Translation xlateFetch, xlateData;
 };
 
 // Branch prediction at fetch. The instruction is decoded in IF here, so the predictor knows whether it is a
@@ -384,6 +387,7 @@ private:
     uint32_t pendingInterrupt() const;  // mcause of the interrupt to take now, or 0
     void enterTrap(uint32_t pc, uint32_t mcause, uint32_t mtval);
     bool isMmio(uint32_t addr) const;
+    bool paging() const { return cfg_.virtualMemory; }   // record translations (CycleInfo::xlate*)
     bool mmioAccess(Slot &s, uint32_t storeData);   // false: access fault
     void finishHalt(const Slot &s);
     std::unique_ptr<Cache> icache_, dcache_;

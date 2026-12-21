@@ -5,18 +5,20 @@ import { Button, cn, CountBadge, EmptyState, Kpi, Pill, RecencyRank, Section, Se
 import { pidTone, REGION_TONE, TONE } from '../ui/semantics'
 import { plural, shortHex } from '../format'
 import { Split } from '../ui/Split'
-import type { TlbEntry, VmDetail, VmStats } from '../sim/types'
+import type { Cycle, TlbEntry, VmDetail, VmStats } from '../sim/types'
+import { TranslationFlow } from './TranslationFlow'
 
 interface Props {
   vm: VmDetail | null
   prevVm: VmDetail | null
+  history: Cycle[]
   stats: VmStats | undefined
   enabled: boolean
   exited: boolean
   onEnable: () => void
 }
 
-export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) {
+export function VmView({ vm, prevVm, history, stats, enabled, exited, onEnable }: Props) {
   if (!enabled)
     return (
       <div className="flex h-full items-center justify-center rounded-md border border-line bg-surface">
@@ -49,6 +51,7 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
         <Kpi label="Dirty write-backs" value={(stats?.writebacks ?? 0).toLocaleString()} />
       </div>
       {exited && <p className="shrink-0 px-1 text-xs text-tamber">Program exited: frames released; page table shown as at exit.</p>}
+      <TranslationFlow history={history} pageSize={vm.pageSize} tlbEntries={vm.tlb.length} multi={vm.processes.length > 1} regionOf={regionOf} />
       <div className="md:min-h-0 md:flex-1">
       <Split id="vm" orientation="vertical" initial={0.55} minFirst={140} minSecond={120} stacked={['auto', '60vh']}>
       <Split id="vm-top" initial={0.6} minFirst={240} minSecond={220}>

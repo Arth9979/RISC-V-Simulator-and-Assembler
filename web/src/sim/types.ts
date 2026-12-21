@@ -234,6 +234,21 @@ export interface Cycle {
   events: SimEvent[]
   datapath?: Datapath        // pipelined CPU only
   cache?: { i?: CacheAccess; d?: CacheAccess }
+  xlate?: { fetch?: Translation; data?: Translation }  // virtual memory: the MEM instruction's translations
+}
+
+/** One address translation (src/vmm.hpp, Translation); a fault: the kernel loaded the page and the instruction restarts. */
+export interface Translation {
+  type: 'read' | 'write' | 'fetch'
+  vaddr: number
+  vpn: number
+  tlb?: 'hit' | 'miss' | 'none'      // absent on a fault
+  slot?: number                      // the TLB entry hit or filled
+  frame: number
+  paddr: number
+  cycles: number                     // the page-table walk, or the fault service
+  fault?: boolean
+  evicted?: { pid: number; vpn: number; dirty: boolean }
 }
 
 export interface StepResult {

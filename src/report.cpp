@@ -253,6 +253,22 @@ std::string stateJson(const Machine &m, const std::vector<MemoryRange> &ranges, 
 
 std::string cycleJson(const Machine &m) { return cycleJson(m.lastCycle()); }
 
+// {type, vaddr, vpn, tlb: hit|miss|none, slot, frame, paddr, cycles[, fault, evicted: {pid, vpn, dirty}]}
+static void writeTranslation(Json &j, const char *key, const vmm::Translation &x) {
+    if (!x.valid) return;
+    j.key(key).beginObject().field("type", x.type == 'F' ? "fetch" : x.type == 'W' ? "write" : "read")
+        .field("vaddr", x.vaddr).field("vpn", x.vpn);
+    if (x.fault) {
+        j.field("fault", true);
+        if (x.evictedPid >= 0)
+            j.key("evicted").beginObject().field("pid", x.evictedPid).field("vpn", x.evictedVpn).field("dirty", x.evictedDirty).endObject();
+    } else {
+        j.field("tlb", x.tlb == 'H' ? "hit" : x.tlb == 'M' ? "miss" : "none");
+        if (x.tlbSlot >= 0) j.field("slot", x.tlbSlot);
+    }
+    j.field("frame", x.frame).field("paddr", x.paddr).field("cycles", x.cycles).endObject();
+}
+
 std::string cycleJson(const CycleInfo &ci) {
     Json j;
     j.beginObject().field("cycle", ci.cycle).field("pid", ci.pid).field("pc", ci.pc);
@@ -289,6 +305,12 @@ std::string cycleJson(const CycleInfo &ci) {
         j.key("cache").beginObject();
         writeCacheAccess(j, "i", ci.icache);
         writeCacheAccess(j, "d", ci.dcache);
+        j.endObject();
+    }
+    if (ci.xlateFetch.valid || ci.xlateData.valid) {
+        j.key("xlate").beginObject();
+        writeTranslation(j, "fetch", ci.xlateFetch);
+        writeTranslation(j, "data", ci.xlateData);
         j.endObject();
     }
     if (ci.pipelined) writeDatapath(j, ci);

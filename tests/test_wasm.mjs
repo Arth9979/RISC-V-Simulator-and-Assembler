@@ -136,6 +136,27 @@ try {
     const short = JSON.parse(sim.step(10));
     report("a short step is not truncated", short.cycles.length === 10 && short.truncated === false ? [] : [`${short.cycles.length} cycles, truncated ${short.truncated}`]);
 
+    // address translations: a data fault that evicts a dirty page, then the restart misses in the TLB and walks
+    const paging = readFileSync(join(root, "examples", "paging.asm"), "utf8");
+    const vmOpts = { ...defaults, virtualMemory: true, frames: 4, pageSize: 256, tlbEntries: 4 };
+    JSON.parse(sim.load(list([paging]), list(["p"]), vmOpts));
+    const steps = JSON.parse(sim.step(2000)).cycles;
+    const faultAt = steps.findIndex((c) => c.xlate?.data?.fault && c.xlate.data.evicted?.dirty);
+    const fault = steps[faultAt]?.xlate.data;
+    const restart = steps.slice(faultAt + 1).find((c) => c.xlate?.data)?.xlate.data;
+    const xerr = [];
+    if (!fault) xerr.push("no data fault that evicted a dirty page");
+    else {
+      if (fault.paddr !== fault.frame * 256 + (fault.vaddr & 255) || fault.vpn !== fault.vaddr >>> 8) xerr.push(`fault ${JSON.stringify(fault)}`);
+      if (!restart || restart.vaddr !== fault.vaddr || restart.tlb !== "miss" || restart.frame !== fault.frame || restart.cycles !== defaults.walkCycles)
+        xerr.push(`restart ${JSON.stringify(restart)}`);
+    }
+    const hits = steps.filter((c) => c.xlate?.fetch?.tlb === "hit");
+    if (!hits.length || hits.some((c) => c.xlate.fetch.cycles !== 0 || c.xlate.fetch.slot === undefined)) xerr.push("fetch hits");
+    JSON.parse(sim.load(list([paging]), list(["p"]), defaults));
+    if (JSON.parse(sim.step(200)).cycles.some((c) => c.xlate)) xerr.push("translations recorded with virtual memory off");
+    report("cycles record address translations (virtual memory only)", xerr);
+
     const bps = new Module.UIntList();
     bps.push_back(0x20); // "sw t3, 0(t0)": the first store of a swap
     sim.setBreakpoints(bps);

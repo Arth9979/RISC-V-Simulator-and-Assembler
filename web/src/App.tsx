@@ -693,7 +693,7 @@ export default function App() {
           </div>
         )}
         {page === 'vm' && (
-          <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} stats={loaded ? snapshot?.state.vm : undefined}
+          <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} history={loaded ? history : []} stats={loaded ? snapshot?.state.vm : undefined}
                   enabled={options.virtualMemory} exited={procs.length > 0 && procs.every((p) => p.state === 'terminated')}
                   onEnable={() => applyOptions({ ...options, virtualMemory: true })} />
         )}
