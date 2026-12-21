@@ -147,6 +147,8 @@ export interface PredictorUpdate {
   fromRas?: boolean
   pht?: number                   // gshare: the counter used and trained
   history?: number               // gshare: the history that indexed it
+  counterBefore?: number         // the direction counter trained, before (absent: a new BTB entry) and after
+  counterAfter?: number          // (both absent: a jump, or no counters)
 }
 
 // ---- the pipelined datapath during one cycle (src/report.cpp writeDatapath)

@@ -296,6 +296,10 @@ std::string cycleJson(const CycleInfo &ci) {
             .field("taken", ci.bp.taken).field("mispredicted", ci.bp.mispredicted).field("branch", ci.bp.branch);
         if (ci.bp.isReturn) j.field("return", true).field("fromRas", ci.bp.fromRas);
         if (ci.bp.gshare) j.field("pht", ci.bp.pht).field("history", ci.bp.history);
+        if (ci.bp.counterAfter >= 0) {
+            if (ci.bp.counterBefore >= 0) j.field("counterBefore", ci.bp.counterBefore);
+            j.field("counterAfter", ci.bp.counterAfter);
+        }
         j.endObject();
     }
     j.key("events").beginArray();

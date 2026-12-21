@@ -223,6 +223,8 @@ struct PredictorEvent {
     bool gshare = false;
     unsigned pht = 0;                  // gshare: PHT counter updated
     uint32_t history = 0;              // gshare: history used to index it
+    int counterBefore = -1;            // the direction counter trained (1bit / 2bit: the BTB entry's, gshare: the PHT's),
+    int counterAfter = -1;             // before and after; -1: none (a new entry, a jump, or static prediction)
 };
 
 // What happened in the last step, for visualisation.
@@ -275,6 +277,7 @@ public:
     unsigned indexOf(uint32_t pc) const { return (pc >> 2) % static_cast<unsigned>(table_.size()); }
     unsigned phtIndex(uint32_t pc, uint32_t history) const { return ((pc >> 2) ^ history) & (static_cast<unsigned>(pht_.size()) - 1); }
     bool holds(uint32_t pc) const;                             // an entry for exactly this pc exists
+    int counterFor(const Slot &s) const;                       // the direction counter s trains, -1 if none
     void reset();
     const std::vector<Entry> &entries() const { return table_; }
     const std::vector<uint8_t> &pht() const { return pht_; }

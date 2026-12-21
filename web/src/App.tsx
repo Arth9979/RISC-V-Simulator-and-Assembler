@@ -712,7 +712,7 @@ export default function App() {
         )}
         {page === 'analytics' && (
           <AnalyticsView state={loaded ? snapshot?.state ?? null : null} predictor={loaded ? snapshot?.predictor ?? null : null}
-                         cycle={lastCycle} pipelined={pipelined} forwarding={options.forwarding} />
+                         cycle={lastCycle} history={loaded ? history : []} pipelined={pipelined} forwarding={options.forwarding} />
         )}
         {page === 'events' && (
           <div className="h-full overflow-hidden rounded-md border border-line bg-surface">

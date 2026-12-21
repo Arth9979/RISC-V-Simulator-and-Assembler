@@ -157,6 +157,29 @@ try {
     if (JSON.parse(sim.step(200)).cycles.some((c) => c.xlate)) xerr.push("translations recorded with virtual memory off");
     report("cycles record address translations (virtual memory only)", xerr);
 
+    // direction counters before and after training follow each predictor's rules
+    const branches = readFileSync(join(root, "examples", "branches.asm"), "utf8");
+    for (const predictor of ["1bit", "2bit", "gshare"]) {
+      JSON.parse(sim.load(list([branches]), list(["b"]), { ...defaults, predictor }));
+      const cycles = [];   // in chunks: a step returns only its last 256 cycles
+      for (let r = { status: "running" }; r.status === "running";) { r = JSON.parse(sim.step(200)); cycles.push(...r.cycles); }
+      const bps = cycles.filter((c) => c.bp?.branch).map((c) => c.bp);
+      const cerr = [];
+      const seen = new Set();
+      for (const b of bps) {
+        const max = predictor === "1bit" ? 1 : 3;
+        const want = b.counterBefore === undefined
+          ? (predictor === "1bit" ? +b.taken : b.taken ? 2 : 1)                       // a new BTB entry
+          : predictor === "1bit" ? +b.taken : Math.max(0, Math.min(max, b.counterBefore + (b.taken ? 1 : -1)));
+        if (b.counterAfter !== want) cerr.push(`pc ${b.pc}: ${b.counterBefore} -> ${b.counterAfter}, taken ${b.taken}`);
+        if (predictor !== "gshare" && (b.counterBefore === undefined) === seen.has(b.pc)) cerr.push(`pc ${b.pc}: new entry ${b.counterBefore === undefined}`);
+        if (b.counterBefore !== undefined && b.mispredicted !== ((b.counterBefore > max / 2) !== b.taken)) cerr.push(`pc ${b.pc}: mispredicted ${b.mispredicted}`);
+        seen.add(b.pc);
+      }
+      if (!bps.length || (predictor === "gshare" && bps.some((b) => b.counterBefore === undefined))) cerr.push(`${bps.length} branches`);
+      report(`cycles record the ${predictor} counter before and after training`, cerr.slice(0, 3));
+    }
+
     const bps = new Module.UIntList();
     bps.push_back(0x20); // "sw t3, 0(t0)": the first store of a swap
     sim.setBreakpoints(bps);

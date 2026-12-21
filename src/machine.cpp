@@ -248,6 +248,14 @@ void BranchPredictor::resolve(const Slot &s, bool mispredicted) {
 
 void BranchPredictor::restore(const Slot &s) { rewind(s); }
 
+int BranchPredictor::counterFor(const Slot &s) const {
+    if (kind_ == PredictorKind::Gshare)
+        return kindOf(s.in.op) == Kind::Branch ? pht_[s.pht] : -1;
+    if (kind_ != PredictorKind::OneBit && kind_ != PredictorKind::TwoBit) return -1;
+    const Entry &e = table_[indexOf(s.pc)];
+    return e.valid && e.pc == s.pc ? e.counter : -1;
+}
+
 bool BranchPredictor::holds(uint32_t pc) const {
     if (kind_ == PredictorKind::Static) return false;
     const Entry &e = table_[indexOf(pc)];
@@ -1336,8 +1344,10 @@ void Machine::cyclePipelined() {
                     pe.gshare = bp_.kind() == PredictorKind::Gshare && pe.branch;
                     pe.pht = ex.pht;
                     pe.history = ex.history;
+                    pe.counterBefore = bp_.counterFor(ex);
                 }
                 bp_.resolve(ex, ex.mispredicted);
+                if (ci.bp.valid) ci.bp.counterAfter = bp_.counterFor(ex);
             }
             if (ex.mispredicted) {
                 redirect = true;
