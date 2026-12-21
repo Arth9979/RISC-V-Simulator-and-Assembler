@@ -224,9 +224,10 @@ export function Kbd({ children }: { children: ReactNode }) {
 export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone }) {
   return (
     <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2">
-      <div className="truncate text-2xs text-fg-2">{label}</div>
-      <div className={cn('num mt-0.5 truncate text-lg leading-6 font-medium', tone ? TONE[tone].text : 'text-fg')}>{value}</div>
-      {sub && <div className="num truncate text-2xs text-fg-2">{sub}</div>}
+      {/* the one stat-card style: 13px label, 24px value, optional 12px caption */}
+      <div className="truncate text-[13px] leading-5 text-fg-2">{label}</div>
+      <div className={cn('num truncate text-2xl leading-8 font-medium', tone ? TONE[tone].text : 'text-fg')}>{value}</div>
+      {sub && <div className="truncate text-xs leading-4 text-fg-2">{sub}</div>}
     </div>
   )
 }

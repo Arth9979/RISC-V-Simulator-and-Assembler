@@ -38,7 +38,7 @@ export const EVENT_TONE: Record<EventKind, Tone> = {
   'context-switch': 'purple',
   kill: 'red',
   exit: 'green',
-  breakpoint: 'amber',
+  breakpoint: 'red',
   sleep: 'teal',
   wake: 'teal',
   idle: 'slate',

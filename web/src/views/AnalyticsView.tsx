@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BarChart3, GitBranch } from 'lucide-react'
-import { cn, EmptyState, Kpi, Pill, Section, Segmented, td, th } from '../ui/primitives'
+import { cn, EmptyState, Kpi, Pill, Section, Segmented, td, th, Tip } from '../ui/primitives'
 import { rateTone, TONE, type Tone } from '../ui/semantics'
 import { plural, shortHex } from '../format'
 import { Split } from '../ui/Split'
@@ -20,16 +20,15 @@ interface Props {
 export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }: Props) {
   if (!state) return <EmptyState icon={BarChart3} title="No statistics yet">Press Step or Run to start the program.</EmptyState>
   const s = state.stats
-  const stalls = s.dataStallCycles + s.controlStallCycles
   return (
     <div className="flex min-h-0 flex-col gap-2 md:h-full">
-      <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-        <Kpi label="Cycles" value={fmt(s.cycles)} />
-        <Kpi label="Instructions retired" value={fmt(s.instructions)} />
+      <div className="grid shrink-0 grid-cols-2 gap-2 xl:grid-cols-4">
+        <Kpi label="Cycles" value={fmt(s.cycles)} sub="since reset" />
+        <Kpi label="Instructions retired" value={fmt(s.instructions)} sub={pipelined ? 'reached write-back' : 'completed'} />
         <Kpi label="CPI" value={s.instructions ? s.cpi.toFixed(2) : '–'} sub="cycles / instruction" />
         <Kpi label="IPC" value={s.cycles && s.instructions ? (s.instructions / s.cycles).toFixed(2) : '–'} sub="instructions / cycle" />
-        <Kpi label="Stall cycles" value={fmt(stalls)} sub={`${pct(stalls, s.cycles)} of all cycles`} />
       </div>
+      <CycleBreakdown state={state} />
       <div className="md:min-h-0 md:flex-1">
         <Split id="analytics" initial={0.5} minFirst={320} minSecond={320}>
           <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto">
@@ -42,6 +41,51 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
         </Split>
       </div>
     </div>
+  )
+}
+
+/**
+ * Where the cycles went: one bar whose parts add up to Cycles. Retired instructions count one cycle each;
+ * the engine's stall counters give the rest; what is left (pipeline fill and drain, trap and syscall
+ * drains, idle cycles) is the last segment.
+ */
+function CycleBreakdown({ state }: { state: MachineState }) {
+  const s = state.stats
+  const named = [
+    { label: 'Useful (instructions retired)', value: s.instructions, color: 'var(--text-secondary)' },
+    { label: 'Data hazards', value: s.dataStallCycles, color: 'var(--cat-1)' },
+    { label: 'Branch flushes', value: s.controlStallCycles, color: 'var(--tone-red)' },
+    { label: 'Cache misses', value: s.cacheStallCycles, color: 'var(--cat-6)' },
+    { label: 'VM (walks, faults, switches)', value: s.vmStallCycles, color: 'var(--cat-4)' },
+  ]
+  const rest = s.cycles - named.reduce((a, p) => a + p.value, 0)
+  if (rest < 0 && import.meta.env.DEV) console.warn(`cycle breakdown: the parts exceed cycles by ${-rest}`, s)
+  const parts = [...named, { label: 'Pipeline fill/drain & other', value: Math.max(rest, 0), color: 'var(--border-strong)' }]
+  const total = Math.max(parts.reduce((a, p) => a + p.value, 0), 1)
+  const share = (v: number) => pct(v, total)
+  return (
+    <Section title="Where the cycles went" className="shrink-0" bodyClassName="overflow-visible"
+             actions={<span className="num text-2xs text-fg-2">{fmt(s.cycles)} cycles</span>}>
+      <div className="space-y-2.5 p-3">
+        <div className="flex h-3 gap-px overflow-hidden rounded-[3px] bg-canvas" role="img"
+             aria-label={parts.map((p) => `${p.label} ${fmt(p.value)} cycles (${share(p.value)})`).join(', ')}>
+          {parts.filter((p) => p.value > 0).map((p) => (
+            <Tip key={p.label} content={<>{p.label}: <span className="num">{fmt(p.value)}</span> cycles · <span className="num">{share(p.value)}</span></>}>
+              <div className="h-full min-w-[2px]" style={{ background: p.color, width: `${(100 * p.value) / total}%` }} />
+            </Tip>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+          {parts.map((p) => (
+            <span key={p.label} className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-[2px]" style={{ background: p.color }} aria-hidden />
+              <span className={p.value ? 'text-fg' : 'text-fg-2'}>{p.label}</span>
+              <span className={cn('num', p.value ? 'text-fg-2' : 'text-fg-3')}>{fmt(p.value)} · {share(p.value)}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+    </Section>
   )
 }
 

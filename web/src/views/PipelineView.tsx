@@ -92,7 +92,7 @@ export function Stages({ cycle }: { cycle: Cycle }) {
               {squashed && <Pill tone="red">squashed</Pill>}
               {s.mispredicted && <Pill tone="red">mispredicted</Pill>}
               {s.trap && <Pill tone="red">{s.trap}</Pill>}
-              {st === 'IF' && cycle.breakpoint && <Pill tone="amber">breakpoint</Pill>}
+              {st === 'IF' && cycle.breakpoint && <Pill tone="red">breakpoint</Pill>}
             </div>
           </div>
         )
@@ -122,7 +122,7 @@ export function Activity({ cycle }: { cycle: Cycle }) {
     if (a && !a.hit) rows.push({ tone: 'red', label: 'Miss', text: `${k} miss at ${shortHex(a.addr)}: +${a.cycles} cycles${a.writeback ? ' (dirty block written back)' : ''}` })
   if (cycle.stalled) rows.push({ tone: 'slate', label: 'Stall', text: 'ID waits for an operand; a bubble enters EX' })
   if (cycle.flushed) rows.push({ tone: 'red', label: 'Flush', text: 'mispredicted in EX: IF and ID squashed' })
-  if (cycle.breakpoint) rows.push({ tone: 'amber', label: 'Break', text: `breakpoint: instruction at ${shortHex(cycle.stages.IF.pc ?? cycle.pc)} fetched; press Step or Run to continue` })
+  if (cycle.breakpoint) rows.push({ tone: 'red', label: 'Break', text: `breakpoint: instruction at ${shortHex(cycle.stages.IF.pc ?? cycle.pc)} fetched; press Step or Run to continue` })
   for (const e of cycle.events) rows.push({ tone: EVENT_TONE[e.kind], label: 'Kernel', text: e.text })
   if (rows.length === 0) return <p className="text-2xs text-fg-2">No forwarding, memory access, stall or flush this cycle.</p>
   return (
