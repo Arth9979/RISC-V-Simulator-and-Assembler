@@ -1,9 +1,10 @@
 # Machine mode: this program owns the machine. Run it with --bare.
 #
-# It starts in machine mode at address 0, installs a trap handler (mtvec), starts the timer, and drops to
-# user mode with mret. The user code cannot reach the console device, so it asks with ecall, and the
-# handler prints for it. Every 200 cycles the timer interrupts the user code; the handler counts the tick,
-# sets the next deadline and returns to exactly where the user code was.
+# It starts in machine mode at address 0, installs a trap handler (mtvec), starts the
+# timer, and drops to user mode with mret. The user code cannot reach the console device,
+# so it asks with ecall, and the handler prints for it. Every 200 cycles the timer
+# interrupts the user code; the handler counts the tick, sets the next deadline and
+# returns to exactly where the user code was.
 #
 #   rvsim examples/machine-mode.asm --bare
 .equ CONSOLE,  0x03000000      # a byte stored here is printed
@@ -13,7 +14,7 @@
 .equ INTERVAL, 200
 
 .text
-# ---------------------------------------------------------------- boot, in machine mode
+# ------------------------------------------------------- boot, in machine mode
         la    t0, trap
         csrw  mtvec, t0             # every trap and interrupt jumps here
         la    t0, frame
@@ -26,12 +27,13 @@
         sw    t1, 0(t0)             # first deadline: now + INTERVAL
         li    t0, 0x80
         csrw  mie, t0               # mie.MTIE: let the timer interrupt
-        csrs  mstatus, t0           # mstatus.MPIE: interrupts on once mret runs (MPP = 0: user mode)
+        # mstatus.MPIE: interrupts on once mret runs (MPP = 0: user mode)
+        csrs  mstatus, t0
         la    t0, user
         csrw  mepc, t0
         mret                        # to user mode, at `user`
 
-# ---------------------------------------------------------------- user mode
+# ------------------------------------------------------- user mode
 user:
         la    a0, hello
         li    a7, 4                 # print_string
@@ -52,7 +54,7 @@ sum:    add   s0, s0, s1
         ecall
         j     user                  # not reached
 
-# ---------------------------------------------------------------- trap handler, in machine mode
+# ------------------------------------------------------- trap handler, in machine mode
 trap:   csrrw t6, mscratch, t6      # t6 = frame, mscratch = the user's t6
         sw    t0, 0(t6)
         sw    t1, 4(t6)
@@ -111,7 +113,8 @@ sys_exit:
         li    t0, HALT
         sw    zero, 0(t0)           # exit code 0: the machine stops here
 
-fault:                              # anything else: report mcause and stop with exit code 1
+# anything else: report mcause and stop with exit code 1
+fault:
         la    a0, oops
         call  put_string
         csrr  a0, mcause
@@ -129,7 +132,8 @@ restore:
         lw    t6, 20(t6)
         mret                        # back to mepc, in the mode the trap came from
 
-# put_string(a0), put_int(a0): print through the console device (handler only: uses t0-t2, a0)
+# put_string(a0), put_int(a0): print through the console device
+# (handler only: uses t0-t2, a0)
 put_string:
         li    t1, CONSOLE
 put_next:
