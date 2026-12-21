@@ -239,7 +239,8 @@ export interface Cycle {
 export interface StepResult {
   status: Status
   cycle: number
-  cycles: Cycle[]
+  cycles: Cycle[]     // the most recent cycles stepped (none once the program has ended)
+  truncated: boolean  // older cycles of this call were dropped: the list does not continue the history
 }
 
 export interface Stats {

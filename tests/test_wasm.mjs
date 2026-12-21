@@ -126,8 +126,15 @@ try {
     const r = JSON.parse(sim.run(1e9));
     const final = JSON.parse(sim.state(false)).stats.cycles;
     const cycles = r.cycles.map((c) => c.cycle);
-    report("run keeps the last 256 cycles", r.cycles.length === 256 && cycles[255] === final &&
-      cycles.every((c, i) => i === 0 || c > cycles[i - 1]) ? [] : [`${r.cycles.length} cycles, last ${cycles.at(-1)}, final ${final}`]);
+    report("run keeps the last 256 cycles", r.cycles.length === 256 && cycles[255] === final && r.truncated === true &&
+      cycles.every((c, i) => i === 0 || c > cycles[i - 1]) ? [] : [`${r.cycles.length} cycles, last ${cycles.at(-1)}, final ${final}, truncated ${r.truncated}`]);
+    // once the program has ended, stepping records nothing (the timing diagram used to repeat the last cycle)
+    const after = JSON.parse(sim.step(3));
+    report("a step after the end records no cycle", after.status === "finished" && after.cycles.length === 0 && after.truncated === false
+      ? [] : [`status ${after.status}, ${after.cycles.length} cycles, truncated ${after.truncated}`]);
+    JSON.parse(sim.load(list([src]), list(["b"]), defaults));
+    const short = JSON.parse(sim.step(10));
+    report("a short step is not truncated", short.cycles.length === 10 && short.truncated === false ? [] : [`${short.cycles.length} cycles, truncated ${short.truncated}`]);
 
     const bps = new Module.UIntList();
     bps.push_back(0x20); // "sw t3, 0(t0)": the first store of a swap
