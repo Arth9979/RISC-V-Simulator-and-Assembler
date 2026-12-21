@@ -41,10 +41,9 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
   const tlbTotal = stats ? stats.tlbHits + stats.tlbMisses : 0
   return (
     <div className="flex min-h-0 flex-col gap-2 md:h-full">
-      <div className="grid shrink-0 grid-cols-3 gap-2 2xl:grid-cols-6">
-        <Kpi label="Page size" value={`${vm.pageSize} B`} />
-        <Kpi label="Physical frames" value={vm.frames.length} sub={`${used} in use`} />
-        <Kpi label="Replacement" value={vm.policy.toUpperCase()} />
+      {/* live counters only: the page size, frame count and policies are in the page's info box */}
+      <div className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
+        <Kpi label="Frames in use" value={<>{used}<span className="text-fg-2"> / {vm.frames.length}</span></>} />
         <Kpi label="Page faults" value={(stats?.pageFaults ?? 0).toLocaleString()} />
         <Kpi label="Evictions" value={(stats?.evictions ?? 0).toLocaleString()} />
         <Kpi label="Dirty write-backs" value={(stats?.writebacks ?? 0).toLocaleString()} />
