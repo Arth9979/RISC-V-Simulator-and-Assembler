@@ -5,6 +5,7 @@ import { rateTone, TONE, type Tone } from '../ui/semantics'
 import { plural, shortHex } from '../format'
 import { Split } from '../ui/Split'
 import type { Cycle, MachineState, PredictorState } from '../sim/types'
+import { PredictorFsm } from './PredictorFsm'
 
 const fmt = (n: number) => n.toLocaleString('en-US')
 const pct = (a: number, b: number, digits = 1) => (b ? `${((100 * a) / b).toFixed(digits)}%` : '–')
@@ -13,11 +14,12 @@ interface Props {
   state: MachineState | null
   predictor: PredictorState | null
   cycle: Cycle | null
+  history: Cycle[]
   pipelined: boolean
   forwarding: boolean
 }
 
-export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }: Props) {
+export function AnalyticsView({ state, predictor, cycle, history, pipelined, forwarding }: Props) {
   if (!state) return <EmptyState icon={BarChart3} title="No statistics yet">Press Step or Run to start the program.</EmptyState>
   const s = state.stats
   return (
@@ -37,7 +39,7 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
             {state.vm && <VmSummary state={state} />}
             {state.caches && <CacheSummary state={state} />}
           </div>
-          <Predictor predictor={predictor} state={state} cycle={cycle} pipelined={pipelined} />
+          <Predictor predictor={predictor} state={state} cycle={cycle} history={history} pipelined={pipelined} />
         </Split>
       </div>
     </div>
@@ -214,8 +216,10 @@ const STATE_CLASS = [
 const MODE: Record<string, string> = { '2bit': '2-bit BTB', '1bit': '1-bit BTB', gshare: 'Gshare', static: 'Static not-taken' }
 const PHT_CLASS = ['bg-hover', 'bg-line', 'bg-tgreen/45', 'bg-tgreen']
 
-function Predictor({ predictor, state, cycle, pipelined }: { predictor: PredictorState | null; state: MachineState; cycle: Cycle | null; pipelined: boolean }) {
+function Predictor({ predictor, state, cycle, history, pipelined }:
+  { predictor: PredictorState | null; state: MachineState; cycle: Cycle | null; history: Cycle[]; pipelined: boolean }) {
   const [showAll, setShowAll] = useState(false)
+  const [pinned, setPinned] = useState<number | null>(null)   // the branch whose counter the state diagram shows
   if (!pipelined || !predictor)
     return (
       <Section title="Branch predictor" className="h-full">
@@ -257,6 +261,8 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
           </span>
         )}
       </div>
+      {/* outside the scrolling part, so it stays in view while a BTB row is picked */}
+      {hasTable && <PredictorFsm predictor={predictor} history={history} pinned={pinned} onPin={setPinned} />}
       <div className="min-h-0 flex-1 overflow-auto">
         {gshare && predictor.pht && <Gshare predictor={predictor} active={active} cycle={cycle} />}
         {predictor.rasEntries > 0 && <ReturnStack predictor={predictor} active={active} />}
@@ -284,7 +290,11 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
                   : active!.hit ? { tone: 'green' as const, text: 'HIT' } : { tone: 'slate' as const, text: 'MISS' }
                 const counter = predictor.kind === '2bit' ? e.counter : e.counter ? 3 : 0
                 return (
-                  <tr key={`${i}-${isActive ? cycle!.cycle : 0}`} className={cn(isActive && (active!.mispredicted ? 'flash-bad' : 'flash-read'))}>
+                  <tr key={`${i}-${isActive ? cycle!.cycle : 0}`} aria-selected={e.valid && e.pc === pinned}
+                      title={e.valid ? (e.pc === pinned ? 'Pinned in the state diagram' : 'Click to show its counter in the state diagram') : undefined}
+                      onClick={() => e.valid && setPinned(e.pc === pinned ? null : e.pc)}
+                      className={cn(e.valid && 'cursor-pointer hover:bg-hover', e.valid && e.pc === pinned && 'bg-hover shadow-[inset_2px_0_0_var(--accent-focus)]',
+                        isActive && (active!.mispredicted ? 'flash-bad' : 'flash-read'))}>
                     <td className={cn(td, 'num text-right text-fg-2')}>{i}</td>
                     <td className={cn(td, 'num', e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? shortHex(e.pc) : '–'}</td>
                     <td className={cn(td, 'num', e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? shortHex(e.target) : '–'}</td>

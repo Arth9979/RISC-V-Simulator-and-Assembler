@@ -248,6 +248,14 @@ void BranchPredictor::resolve(const Slot &s, bool mispredicted) {
 
 void BranchPredictor::restore(const Slot &s) { rewind(s); }
 
+int BranchPredictor::counterFor(const Slot &s) const {
+    if (kind_ == PredictorKind::Gshare)
+        return kindOf(s.in.op) == Kind::Branch ? pht_[s.pht] : -1;
+    if (kind_ != PredictorKind::OneBit && kind_ != PredictorKind::TwoBit) return -1;
+    const Entry &e = table_[indexOf(s.pc)];
+    return e.valid && e.pc == s.pc ? e.counter : -1;
+}
+
 bool BranchPredictor::holds(uint32_t pc) const {
     if (kind_ == PredictorKind::Static) return false;
     const Entry &e = table_[indexOf(pc)];
@@ -702,7 +710,7 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
     if (size) {
         if (s.ex.addr % size) return isLoad ? Trap::LoadMisaligned : Trap::StoreMisaligned;
         if (isMmio(s.ex.addr)) {
-            pendingStall_ += vm_->commit(pid_, s.pc, vmm::ACC_FETCH);
+            pendingStall_ += vm_->commit(pid_, s.pc, vmm::ACC_FETCH, paging() ? &last_.xlateFetch : nullptr);
             if (mmioAccess(s, storeData)) return Trap::None;
             s.fault = vmm::FAULT_INVALID;
             return isLoad ? Trap::LoadFault : Trap::StoreFault;
@@ -710,9 +718,9 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
         f = probe(s.ex.addr, acc, true, s.pc);
         if (f != vmm::FAULT_NONE) { s.fault = f; return isLoad ? Trap::LoadFault : Trap::StoreFault; }
     }
-    uint32_t cycles = vm_->commit(pid_, s.pc, vmm::ACC_FETCH);
+    uint32_t cycles = vm_->commit(pid_, s.pc, vmm::ACC_FETCH, paging() ? &last_.xlateFetch : nullptr);
     if (size) {
-        cycles += vm_->commit(pid_, s.ex.addr, acc);
+        cycles += vm_->commit(pid_, s.ex.addr, acc, paging() ? &last_.xlateData : nullptr);
         if (dcache_) {
             last_.dcache = dcache_->access(vm_->physical(pid_, s.ex.addr), !isLoad);
             last_.dcache.vaddr = s.ex.addr;
@@ -1121,6 +1129,19 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
                 invalidateFrame(r.frame);
                 pc_ = s.pc;
                 const uint32_t ps = vm_->pageSize();
+                vmm::Translation &x = acc == vmm::ACC_FETCH ? last_.xlateFetch : last_.xlateData;
+                x = vmm::Translation();
+                x.valid = true;
+                x.type = acc == vmm::ACC_READ ? 'R' : acc == vmm::ACC_WRITE ? 'W' : 'F';
+                x.vaddr = addr;
+                x.vpn = vm_->vpnOf(addr);
+                x.fault = true;
+                x.frame = r.frame;
+                x.paddr = r.frame * ps + (addr & (ps - 1));
+                x.cycles = r.cycles;
+                x.evictedPid = r.evictedPid;
+                x.evictedVpn = r.evictedVpn;
+                x.evictedDirty = r.evictedDirty;
                 if (r.evictedPid >= 0)
                     event(EventKind::Eviction, "evicted page " + hex(r.evictedVpn * ps) + (vm_->pids().size() > 1 ? " of pid " + std::to_string(r.evictedPid) : "") +
                           " from frame " + std::to_string(r.frame) + (r.evictedDirty ? " (dirty: written back)" : " (clean)"), r.evictedVpn * ps);
@@ -1323,8 +1344,10 @@ void Machine::cyclePipelined() {
                     pe.gshare = bp_.kind() == PredictorKind::Gshare && pe.branch;
                     pe.pht = ex.pht;
                     pe.history = ex.history;
+                    pe.counterBefore = bp_.counterFor(ex);
                 }
                 bp_.resolve(ex, ex.mispredicted);
+                if (ci.bp.valid) ci.bp.counterAfter = bp_.counterFor(ex);
             }
             if (ex.mispredicted) {
                 redirect = true;

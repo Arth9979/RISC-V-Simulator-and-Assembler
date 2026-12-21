@@ -304,17 +304,17 @@ void VMM::contextSwitchTlb() {
     }
 }
 
-bool VMM::tlbLookup(int pid, uint32_t vpn) {
+int VMM::tlbLookup(int pid, uint32_t vpn) {
     for (size_t i = 0; i < tlb_.size(); i++) {
         if (tlb_[i].valid && tlb_[i].pid == pid && tlb_[i].vpn == vpn) {
             tlb_[i].stamp = useClock_;
-            return true;
+            return static_cast<int>(i);
         }
     }
-    return false;
+    return -1;
 }
 
-void VMM::tlbInsert(int pid, uint32_t vpn, uint32_t frame) {
+int VMM::tlbInsert(int pid, uint32_t vpn, uint32_t frame) {
     size_t slot = tlb_.size();
     for (size_t i = 0; i < tlb_.size(); i++)
         if (!tlb_[i].valid) { slot = i; break; }
@@ -330,6 +330,7 @@ void VMM::tlbInsert(int pid, uint32_t vpn, uint32_t frame) {
     e.stamp = useClock_;
     e.loadSeq = ++tlbSeq_;
     if (cfg_.trace) { std::ostringstream s; s << "T " << now_ << " " << slot << " " << pid << " " << vpn << " " << frame; tlEmit(s.str()); }
+    return static_cast<int>(slot);
 }
 
 // ------------------------------------------------------------------------------------ translation
@@ -341,7 +342,7 @@ Fault VMM::check(int pid, uint32_t vaddr, Access type) const {
     return e->present ? FAULT_NONE : FAULT_NONRESIDENT;
 }
 
-uint32_t VMM::commit(int pid, uint32_t vaddr, Access type) {
+uint32_t VMM::commit(int pid, uint32_t vaddr, Access type, Translation *out) {
     uint32_t vpn = vaddr >> pageShift_;
     PTE *e = pte(pid, vpn);
     if (!e || !e->present) return 0;                       // caller broke the check()-first contract
@@ -360,18 +361,33 @@ uint32_t VMM::commit(int pid, uint32_t vaddr, Access type) {
     }
     uint32_t cycles = 0;
     char tlbState = 'N';
+    int slot = -1;
     if (cfg_.tlbEntries > 0) {
-        if (tlbLookup(pid, vpn)) {
+        slot = tlbLookup(pid, vpn);
+        if (slot >= 0) {
             stats_.tlbHits++; p.stats.tlbHits++;
             tlbState = 'H';
         } else {
             stats_.tlbMisses++; p.stats.tlbMisses++;
             cycles = cfg_.tlbMissCycles;
             tlbState = 'M';
-            tlbInsert(pid, vpn, e->frame);
+            slot = tlbInsert(pid, vpn, e->frame);
         }
     }
-    tlAccess(pid, vpn, type == ACC_READ ? 'R' : type == ACC_WRITE ? 'W' : 'F', tlbState, e->frame);
+    const char typeChar = type == ACC_READ ? 'R' : type == ACC_WRITE ? 'W' : 'F';
+    if (out) {
+        *out = Translation();
+        out->valid = true;
+        out->type = typeChar;
+        out->vaddr = vaddr;
+        out->vpn = vpn;
+        out->tlb = tlbState;
+        out->tlbSlot = slot;
+        out->frame = e->frame;
+        out->paddr = e->frame * cfg_.pageSize + (vaddr & pageMask_);
+        out->cycles = cycles;
+    }
+    tlAccess(pid, vpn, typeChar, tlbState, e->frame);
     stats_.extraCycles += cycles;
     commitCount_++;
     return cycles;

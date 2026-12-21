@@ -23,6 +23,7 @@ import { AnalyticsView } from './views/AnalyticsView'
 import { EventsView } from './views/EventsView'
 import { SettingsDrawer } from './views/SettingsDrawer'
 import { RegistersPanel } from './views/RegistersPanel'
+import { PageInfo, pageConfig, type SettingsSection } from './views/PageInfo'
 import { Button, cn, IconButton, Kbd, Modal, Pill, StatusPill, Tip, TooltipProvider } from './ui/primitives'
 import { pidTone, TONE } from './ui/semantics'
 import { Split } from './ui/Split'
@@ -151,7 +152,7 @@ export default function App() {
     return s === 'output' || s === 'closed' ? s : 'code'
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsSection, setSettingsSection] = useState<'cpu' | undefined>()
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>()
   const [registersOpen, setRegistersOpen] = useState(() => {
     try { return sessionStorage.getItem(SESSION_REGISTERS) !== '0' } catch { return true }
   })
@@ -504,7 +505,8 @@ export default function App() {
   useEffect(() => {
     if (page === 'events') setEventsSeen(events.length)
   }, [page, events.length])
-  const openSettings = (section?: 'cpu') => { setSettingsSection(section); setSettingsOpen(true) }
+  const openSettings = (section?: SettingsSection) => { setSettingsSection(section); setSettingsOpen(true) }
+  const pageInfo = pageConfig(page, options)
 
   // ---------------------------------------------------------------- keyboard shortcuts
   const actions = useRef({ step, run, animate, pause, reset, saveFile, visiblePages })
@@ -670,15 +672,12 @@ export default function App() {
             })}
           </Fragment>
         ))}
-        {/* chips that do not fit wrap onto a second line, which is clipped: they drop out from the right instead of squeezing */}
-        <div className="ml-auto hidden h-[20px] min-w-0 flex-1 flex-wrap justify-end gap-1 self-center overflow-hidden pl-2 xl:flex">
-          {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
-          {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}{options.rasEntries > 0 && ' + RAS'}</ConfigChip>}
-          {multi && <ConfigChip>{schedulerInfo(options.scheduler).short}{options.scheduler === 'fcfs' ? '' : ` ${options.quantum}`}</ConfigChip>}
-          <ConfigChip>{options.virtualMemory ? `VM ${options.frames}×${options.pageSize} B ${options.policy.toUpperCase()}` : 'ideal memory'}</ConfigChip>
-          {(options.icache || options.dcache) && <ConfigChip>{[options.icache && `I$ ${options.icacheSize / 1024 >= 1 ? options.icacheSize / 1024 + 'K' : options.icacheSize + 'B'}`,
-            options.dcache && `D$ ${options.dcacheSize / 1024 >= 1 ? options.dcacheSize / 1024 + 'K' : options.dcacheSize + 'B'}`].filter(Boolean).join(' ')}</ConfigChip>}
-        </div>
+        {/* the configuration behind this page: a one-line summary that opens the details */}
+        {pageInfo && (
+          <div className="ml-auto flex min-w-0 shrink items-center pl-2">
+            <PageInfo config={pageInfo} onOpenSettings={openSettings} />
+          </div>
+        )}
       </nav>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <main className="min-h-0 min-w-0 flex-1 overflow-auto p-2">
@@ -694,7 +693,7 @@ export default function App() {
           </div>
         )}
         {page === 'vm' && (
-          <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} stats={loaded ? snapshot?.state.vm : undefined}
+          <VmView vm={loaded ? snapshot?.vm ?? null : null} prevVm={prevSnapshot?.vm ?? null} history={loaded ? history : []} stats={loaded ? snapshot?.state.vm : undefined}
                   enabled={options.virtualMemory} exited={procs.length > 0 && procs.every((p) => p.state === 'terminated')}
                   onEnable={() => applyOptions({ ...options, virtualMemory: true })} />
         )}
@@ -713,7 +712,7 @@ export default function App() {
         )}
         {page === 'analytics' && (
           <AnalyticsView state={loaded ? snapshot?.state ?? null : null} predictor={loaded ? snapshot?.predictor ?? null : null}
-                         cycle={lastCycle} pipelined={pipelined} forwarding={options.forwarding} />
+                         cycle={lastCycle} history={loaded ? history : []} pipelined={pipelined} forwarding={options.forwarding} />
         )}
         {page === 'events' && (
           <div className="h-full overflow-hidden rounded-md border border-line bg-surface">
@@ -1029,10 +1028,6 @@ function ShareDialog({ open, onOpenChange, files, active, options, page }:
 
 function ToolbarDivider() {
   return <div className="mx-1 h-5 w-px shrink-0 bg-line" aria-hidden />
-}
-
-function ConfigChip({ children }: { children: ReactNode }) {
-  return <span className="num rounded-[3px] border border-line px-1.5 text-2xs leading-[18px] whitespace-nowrap text-fg-2">{children}</span>
 }
 
 function NotStarted() {

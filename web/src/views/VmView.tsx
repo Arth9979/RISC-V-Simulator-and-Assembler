@@ -5,18 +5,20 @@ import { Button, cn, CountBadge, EmptyState, Kpi, Pill, RecencyRank, Section, Se
 import { pidTone, REGION_TONE, TONE } from '../ui/semantics'
 import { plural, shortHex } from '../format'
 import { Split } from '../ui/Split'
-import type { TlbEntry, VmDetail, VmStats } from '../sim/types'
+import type { Cycle, TlbEntry, VmDetail, VmStats } from '../sim/types'
+import { TranslationFlow } from './TranslationFlow'
 
 interface Props {
   vm: VmDetail | null
   prevVm: VmDetail | null
+  history: Cycle[]
   stats: VmStats | undefined
   enabled: boolean
   exited: boolean
   onEnable: () => void
 }
 
-export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) {
+export function VmView({ vm, prevVm, history, stats, enabled, exited, onEnable }: Props) {
   if (!enabled)
     return (
       <div className="flex h-full items-center justify-center rounded-md border border-line bg-surface">
@@ -41,15 +43,15 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
   const tlbTotal = stats ? stats.tlbHits + stats.tlbMisses : 0
   return (
     <div className="flex min-h-0 flex-col gap-2 md:h-full">
-      <div className="grid shrink-0 grid-cols-3 gap-2 2xl:grid-cols-6">
-        <Kpi label="Page size" value={`${vm.pageSize} B`} />
-        <Kpi label="Physical frames" value={vm.frames.length} sub={`${used} in use`} />
-        <Kpi label="Replacement" value={vm.policy.toUpperCase()} />
+      {/* live counters only: the page size, frame count and policies are in the page's info box */}
+      <div className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
+        <Kpi label="Frames in use" value={<>{used}<span className="text-fg-2"> / {vm.frames.length}</span></>} />
         <Kpi label="Page faults" value={(stats?.pageFaults ?? 0).toLocaleString()} />
         <Kpi label="Evictions" value={(stats?.evictions ?? 0).toLocaleString()} />
         <Kpi label="Dirty write-backs" value={(stats?.writebacks ?? 0).toLocaleString()} />
       </div>
       {exited && <p className="shrink-0 px-1 text-xs text-tamber">Program exited: frames released; page table shown as at exit.</p>}
+      <TranslationFlow history={history} pageSize={vm.pageSize} tlbEntries={vm.tlb.length} multi={vm.processes.length > 1} regionOf={regionOf} />
       <div className="md:min-h-0 md:flex-1">
       <Split id="vm" orientation="vertical" initial={0.55} minFirst={140} minSecond={120} stacked={['auto', '60vh']}>
       <Split id="vm-top" initial={0.6} minFirst={240} minSecond={220}>

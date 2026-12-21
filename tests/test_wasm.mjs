@@ -136,6 +136,50 @@ try {
     const short = JSON.parse(sim.step(10));
     report("a short step is not truncated", short.cycles.length === 10 && short.truncated === false ? [] : [`${short.cycles.length} cycles, truncated ${short.truncated}`]);
 
+    // address translations: a data fault that evicts a dirty page, then the restart misses in the TLB and walks
+    const paging = readFileSync(join(root, "examples", "paging.asm"), "utf8");
+    const vmOpts = { ...defaults, virtualMemory: true, frames: 4, pageSize: 256, tlbEntries: 4 };
+    JSON.parse(sim.load(list([paging]), list(["p"]), vmOpts));
+    const steps = JSON.parse(sim.step(2000)).cycles;
+    const faultAt = steps.findIndex((c) => c.xlate?.data?.fault && c.xlate.data.evicted?.dirty);
+    const fault = steps[faultAt]?.xlate.data;
+    const restart = steps.slice(faultAt + 1).find((c) => c.xlate?.data)?.xlate.data;
+    const xerr = [];
+    if (!fault) xerr.push("no data fault that evicted a dirty page");
+    else {
+      if (fault.paddr !== fault.frame * 256 + (fault.vaddr & 255) || fault.vpn !== fault.vaddr >>> 8) xerr.push(`fault ${JSON.stringify(fault)}`);
+      if (!restart || restart.vaddr !== fault.vaddr || restart.tlb !== "miss" || restart.frame !== fault.frame || restart.cycles !== defaults.walkCycles)
+        xerr.push(`restart ${JSON.stringify(restart)}`);
+    }
+    const hits = steps.filter((c) => c.xlate?.fetch?.tlb === "hit");
+    if (!hits.length || hits.some((c) => c.xlate.fetch.cycles !== 0 || c.xlate.fetch.slot === undefined)) xerr.push("fetch hits");
+    JSON.parse(sim.load(list([paging]), list(["p"]), defaults));
+    if (JSON.parse(sim.step(200)).cycles.some((c) => c.xlate)) xerr.push("translations recorded with virtual memory off");
+    report("cycles record address translations (virtual memory only)", xerr);
+
+    // direction counters before and after training follow each predictor's rules
+    const branches = readFileSync(join(root, "examples", "branches.asm"), "utf8");
+    for (const predictor of ["1bit", "2bit", "gshare"]) {
+      JSON.parse(sim.load(list([branches]), list(["b"]), { ...defaults, predictor }));
+      const cycles = [];   // in chunks: a step returns only its last 256 cycles
+      for (let r = { status: "running" }; r.status === "running";) { r = JSON.parse(sim.step(200)); cycles.push(...r.cycles); }
+      const bps = cycles.filter((c) => c.bp?.branch).map((c) => c.bp);
+      const cerr = [];
+      const seen = new Set();
+      for (const b of bps) {
+        const max = predictor === "1bit" ? 1 : 3;
+        const want = b.counterBefore === undefined
+          ? (predictor === "1bit" ? +b.taken : b.taken ? 2 : 1)                       // a new BTB entry
+          : predictor === "1bit" ? +b.taken : Math.max(0, Math.min(max, b.counterBefore + (b.taken ? 1 : -1)));
+        if (b.counterAfter !== want) cerr.push(`pc ${b.pc}: ${b.counterBefore} -> ${b.counterAfter}, taken ${b.taken}`);
+        if (predictor !== "gshare" && (b.counterBefore === undefined) === seen.has(b.pc)) cerr.push(`pc ${b.pc}: new entry ${b.counterBefore === undefined}`);
+        if (b.counterBefore !== undefined && b.mispredicted !== ((b.counterBefore > max / 2) !== b.taken)) cerr.push(`pc ${b.pc}: mispredicted ${b.mispredicted}`);
+        seen.add(b.pc);
+      }
+      if (!bps.length || (predictor === "gshare" && bps.some((b) => b.counterBefore === undefined))) cerr.push(`${bps.length} branches`);
+      report(`cycles record the ${predictor} counter before and after training`, cerr.slice(0, 3));
+    }
+
     const bps = new Module.UIntList();
     bps.push_back(0x20); // "sw t3, 0(t0)": the first store of a swap
     sim.setBreakpoints(bps);

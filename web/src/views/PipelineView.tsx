@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowRightToLine, ChartGantt, Cpu } from 'lucide-react'
 import { ABI, shortHex } from '../format'
-import { STAGES, type Cycle, type StageName } from '../sim/types'
+import { STAGES, type Cycle, type Forward, type StageName } from '../sim/types'
 import { Button, cn, EmptyState, Pill, Section } from '../ui/primitives'
 import { EVENT_TONE, pidTone, STAGE_TONE, TONE, type Tone } from '../ui/semantics'
 import { Split } from '../ui/Split'
@@ -66,7 +66,8 @@ function SingleCycle({ cycle }: { cycle: Cycle }) {
 export function Stages({ cycle }: { cycle: Cycle }) {
   return (
     <div className="-mx-1 overflow-x-auto px-1">
-    <div className="grid min-w-[520px] grid-cols-5 gap-2">
+    <div className="min-w-[520px]">
+    <div className="grid grid-cols-5 gap-2">
       {STAGES.map((st) => {
         const s = cycle.stages[st]
         const tone = TONE[STAGE_TONE[st]]
@@ -98,6 +99,72 @@ export function Stages({ cycle }: { cycle: Cycle }) {
         )
       })}
     </div>
+    <ForwardArcs forwards={cycle.forwards} cycle={cycle.cycle} />
+    </div>
+    </div>
+  )
+}
+
+const CARD_GAP = 8          // gap-2 between the stage cards
+const ARC_BAND = 30
+const ORDER: Record<StageName, number> = { IF: 0, ID: 1, EX: 2, MEM: 3, WB: 4 }
+
+/**
+ * Forwarding this cycle, as arcs under the stage cards: from the pipeline register holding the value (EX/MEM
+ * under MEM, MEM/WB under WB) back to the stage that uses it, labelled with the register. The band keeps its
+ * height when nothing is forwarded, so the cards do not jump.
+ */
+function ForwardArcs({ forwards, cycle }: { forwards: Forward[]; cycle: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    setWidth(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  // one arc per path; rs1 and rs2 can both come the same way
+  const paths = new Map<string, { from: StageName; to: StageName; list: Forward[] }>()
+  for (const f of forwards) {
+    const k = f.from + f.to
+    if (!paths.has(k)) paths.set(k, { from: f.from, to: f.to, list: [] })
+    paths.get(k)!.list.push(f)
+  }
+  const col = (width - 4 * CARD_GAP) / 5
+  const cx = (st: StageName) => ORDER[st] * (col + CARD_GAP) + col / 2
+  const arcs = [...paths.values()].map((p) => {
+    const span = ORDER[p.from] - ORDER[p.to]
+    const depth = span > 1 ? 24 : 13
+    const regs = [...new Set(p.list.map((f) => f.reg))]
+    const x1 = cx(p.from) - 12, x2 = cx(p.to) + (p.from === 'WB' && p.to === 'EX' ? 4 : 16)
+    const title = regs.map((r) => `x${r} (${ABI[r]}) = ${p.list.find((f) => f.reg === r)!.value | 0}`).join(', ') +
+      `: forwarded from ${p.from === 'MEM' ? 'EX/MEM' : 'MEM/WB'} to ${p.to}`
+    return { ...p, depth, x1, x2, regs, title }
+  })
+  return (
+    <div ref={ref} className="relative" style={{ height: ARC_BAND }} aria-label={arcs.length ? arcs.map((a) => a.title).join('; ') : undefined}>
+      {width > 0 && arcs.length > 0 && (
+        <svg key={cycle} width={width} height={ARC_BAND} className="absolute inset-0 overflow-visible" aria-hidden>
+          <defs>
+            <marker id="fwd-head" viewBox="0 0 8 8" refX="4" refY="0" markerWidth="7" markerHeight="7" orient="0">
+              <path d="M0,8 L4,0 L8,8 z" fill="var(--tone-pink)" />
+            </marker>
+          </defs>
+          {arcs.map((a) => (
+            <path key={a.from + a.to} d={`M ${a.x1} 0 C ${a.x1} ${a.depth * 1.33}, ${a.x2} ${a.depth * 1.33}, ${a.x2} 1`}
+                  fill="none" stroke="var(--tone-pink)" strokeWidth={1.5} markerEnd="url(#fwd-head)" />
+          ))}
+        </svg>
+      )}
+      {width > 0 && arcs.map((a) => (
+        <span key={a.from + a.to} title={a.title}
+              className="num absolute -translate-x-1/2 -translate-y-1/2 rounded-[3px] bg-surface px-1 text-[10px] leading-3 font-semibold text-tpink"
+              style={{ left: (a.x1 + a.x2) / 2, top: a.depth }}>
+          {a.regs.map((r) => `x${r}`).join(' ')}
+        </span>
+      ))}
     </div>
   )
 }

@@ -132,7 +132,7 @@ export function ProcessesView(p: Props) {
 
   return (
     <div className="flex min-h-0 flex-col gap-2 md:h-full">
-      <div className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
+      <div className="grid shrink-0 grid-cols-3 gap-2">
         <Kpi label="Processes" value={started ? processes.length : p.programs.length}
              sub={!started ? 'not started' : live ? `${live} still running` : 'all finished'} />
         <Kpi label="Average waiting" value={started ? fmt(average(processes.map((x) => x.sched.waitCycles))) : '–'}
@@ -141,7 +141,6 @@ export function ProcessesView(p: Props) {
                : 'cycles ready, not running'} />
         <Kpi label="Context switches" value={p.contextSwitches.toLocaleString()}
              sub={p.contextSwitches ? `one every ${fmt(Math.round(cycles / p.contextSwitches))} cycles` : undefined} />
-        <Kpi label={info.slice} value={options.quantum.toLocaleString()} sub={info.sliceHint} />
       </div>
 
       <Section title="Processes" className="shrink-0" bodyClassName="overflow-x-auto"

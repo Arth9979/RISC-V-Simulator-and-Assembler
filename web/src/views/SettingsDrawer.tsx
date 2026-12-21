@@ -4,6 +4,7 @@ import { ChevronRight, RotateCcw } from 'lucide-react'
 import { Button, cn, Drawer, Segmented, Switch } from '../ui/primitives'
 import { DEFAULT_OPTIONS, type Options } from '../sim/types'
 import { SCHEDULERS, schedulerInfo } from '../sim/schedulers'
+import type { SettingsSection } from './PageInfo'
 
 const powersOfTwo = (from: number, to: number) => {
   const out: number[] = []
@@ -16,7 +17,7 @@ interface Props {
   onOpenChange: (v: boolean) => void
   applied: Options
   onApply: (o: Options) => void
-  section?: 'cpu'               // open at this group, with its first control focused
+  section?: SettingsSection     // open at this group, with its first control focused
 }
 
 export function SettingsDrawer({ open, onOpenChange, applied, onApply, section }: Props) {
@@ -94,7 +95,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply, section }
         </Row>
       </Group>
 
-      <Group title="Virtual memory" action={<Switch label="Enable virtual memory" checked={draft.virtualMemory} onChange={(v) => set('virtualMemory', v)} />}>
+      <Group id="settings-vm" title="Virtual memory" action={<Switch label="Enable virtual memory" checked={draft.virtualMemory} onChange={(v) => set('virtualMemory', v)} />}>
         <div className={cn(!draft.virtualMemory && 'pointer-events-none opacity-40')}>
           <Row label="Page size">
             <select className="control num w-40" value={draft.pageSize} onChange={(e) => set('pageSize', Number(e.target.value))}>
@@ -121,7 +122,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply, section }
         </div>
       </Group>
 
-      <Group title="Caches">
+      <Group id="settings-cache" title="Caches">
         <p className="pb-1 text-2xs leading-4 text-fg-2">Timing only: a cache changes how long a program takes, never what it computes.</p>
         <CacheRows name="Instruction cache" on={draft.icache} size={draft.icacheSize} block={draft.icacheBlock} ways={draft.icacheWays}
                    onChange={(on, size, block, ways) => setDraft((d) => ({ ...d, icache: on, icacheSize: size, icacheBlock: block, icacheWays: ways }))} />
@@ -142,7 +143,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply, section }
         </div>
       </Group>
 
-      <Group title="Processes">
+      <Group id="settings-processes" title="Processes">
         <p className="pb-1 text-2xs leading-4 text-fg-2">Each editor tab runs as a process. Set each one's nice value on the Processes page.</p>
         <Row label="Scheduler">
           <select className="control w-40" value={draft.scheduler} onChange={(e) => set('scheduler', e.target.value as Options['scheduler'])}>
