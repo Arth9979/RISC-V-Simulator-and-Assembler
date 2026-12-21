@@ -16,13 +16,24 @@ interface Props {
   onOpenChange: (v: boolean) => void
   applied: Options
   onApply: (o: Options) => void
+  section?: 'cpu'               // open at this group, with its first control focused
 }
 
-export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) {
+export function SettingsDrawer({ open, onOpenChange, applied, onApply, section }: Props) {
   const [draft, setDraft] = useState(applied)
   useEffect(() => {
     if (open) setDraft(applied)
   }, [open, applied])
+  useEffect(() => {
+    if (!open || !section) return
+    // after the dialog has focused its own panel
+    const t = setTimeout(() => {
+      const group = document.getElementById(`settings-${section}`)
+      group?.scrollIntoView({ block: 'start' })
+      group?.querySelector<HTMLElement>('[data-state="on"], button, select, input')?.focus()
+    }, 0)
+    return () => clearTimeout(t)
+  }, [open, section])
   const dirty = JSON.stringify(draft) !== JSON.stringify(applied)
   const set = <K extends keyof Options>(k: K, v: Options[K]) => setDraft((d) => ({ ...d, [k]: v }))
   const pipelined = draft.model === 'pipelined'
@@ -40,7 +51,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} title="Settings" footer={footer}>
-      <Group title="CPU and pipeline">
+      <Group id="settings-cpu" title="CPU and pipeline">
         <Row label="CPU model">
           <Segmented size="md" label="CPU model" value={draft.model} onChange={(v) => set('model', v)}
                      options={[{ value: 'pipelined', label: '5-stage pipeline' }, { value: 'single-cycle', label: 'Single-cycle' }]} />
@@ -111,7 +122,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
       </Group>
 
       <Group title="Caches">
-        <p className="pb-1 text-2xs leading-4 text-fg-3">Timing only: a cache changes how long a program takes, never what it computes.</p>
+        <p className="pb-1 text-2xs leading-4 text-fg-2">Timing only: a cache changes how long a program takes, never what it computes.</p>
         <CacheRows name="Instruction cache" on={draft.icache} size={draft.icacheSize} block={draft.icacheBlock} ways={draft.icacheWays}
                    onChange={(on, size, block, ways) => setDraft((d) => ({ ...d, icache: on, icacheSize: size, icacheBlock: block, icacheWays: ways }))} />
         <CacheRows name="Data cache" on={draft.dcache} size={draft.dcacheSize} block={draft.dcacheBlock} ways={draft.dcacheWays}
@@ -132,7 +143,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
       </Group>
 
       <Group title="Processes">
-        <p className="pb-1 text-2xs leading-4 text-fg-3">Each editor tab runs as a process. Set each one's nice value on the Processes page.</p>
+        <p className="pb-1 text-2xs leading-4 text-fg-2">Each editor tab runs as a process. Set each one's nice value on the Processes page.</p>
         <Row label="Scheduler">
           <select className="control w-40" value={draft.scheduler} onChange={(e) => set('scheduler', e.target.value as Options['scheduler'])}>
             {SCHEDULERS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -180,17 +191,17 @@ function CacheRows({ name, on, size, block, ways, onChange }:
         <Switch label={name} checked={on} onChange={(v) => onChange(v, size, block, ways)} />
       </Row>
       <div className={cn('grid grid-cols-3 gap-2 pb-1', !on && 'pointer-events-none opacity-40')}>
-        <label className="text-2xs text-fg-3">Size
+        <label className="text-2xs text-fg-2">Size
           <select className="control num mt-1 w-full" value={size} onChange={(e) => change(Number(e.target.value), block, ways)}>
             {powersOfTwo(32, 65536).map((v) => <option key={v} value={v}>{kib(v)}</option>)}
           </select>
         </label>
-        <label className="text-2xs text-fg-3">Block
+        <label className="text-2xs text-fg-2">Block
           <select className="control num mt-1 w-full" value={block} onChange={(e) => change(size, Number(e.target.value), ways)}>
             {powersOfTwo(4, Math.min(256, size)).map((v) => <option key={v} value={v}>{v} B</option>)}
           </select>
         </label>
-        <label className="text-2xs text-fg-3">Ways
+        <label className="text-2xs text-fg-2">Ways
           <select className="control num mt-1 w-full" value={ways} onChange={(e) => change(size, block, Number(e.target.value))}>
             {powersOfTwo(1, Math.min(64, size / block)).map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
@@ -200,11 +211,11 @@ function CacheRows({ name, on, size, block, ways, onChange }:
   )
 }
 
-function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Group({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="border-b border-line px-4 py-3">
+    <section id={id} className="border-b border-line px-4 py-3">
       <header className="mb-1 flex items-center">
-        <h3 className="text-2xs font-medium tracking-wide text-fg-3 uppercase">{title}</h3>
+        <h3 className="text-2xs font-medium tracking-wide text-fg-2 uppercase">{title}</h3>
         {action && <div className="ml-auto">{action}</div>}
       </header>
       {children}
@@ -217,7 +228,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
     <div className="flex min-h-10 items-center justify-between gap-4 py-1">
       <div className="min-w-0">
         <div className="text-[13px] text-fg">{label}</div>
-        {hint && <div className="text-2xs text-fg-3">{hint}</div>}
+        {hint && <div className="text-2xs text-fg-2">{hint}</div>}
       </div>
       {children}
     </div>

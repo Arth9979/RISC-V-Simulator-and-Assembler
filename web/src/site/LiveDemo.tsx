@@ -19,7 +19,7 @@ type Tab = (typeof TABS)[number]['id']
 export function LiveDemo() {
   const [tab, setTab] = useState<Tab>('pipeline')
   const tabs = (
-    <div role="tablist" aria-label="Live demo" className="-my-1 flex gap-0.5 overflow-x-auto scroll-thin">
+    <div role="tablist" aria-label="Live demo" className="-my-1 flex gap-0.5 overflow-x-auto">
       {TABS.map((t) => (
         <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
                 className={cn('h-7 shrink-0 rounded px-2.5 text-xs transition-colors',

@@ -80,7 +80,7 @@ export function CodeBlock({ code, lang = 'text', title, className, maxLines }:
       )}
       <div className="relative">
         {title === undefined && <CopyButton text={copy} className="absolute top-1.5 right-1.5 bg-surface" />}
-        <pre className="overflow-x-auto p-3.5 pr-10 font-mono text-[13px] leading-[1.6] scroll-thin">
+        <pre className="overflow-x-auto p-3.5 pr-10 font-mono text-[13px] leading-[1.6]">
           {shown.map((l, i) => (
             <div key={i} className="min-h-[1lh] whitespace-pre">
               {lang === 'asm' ? highlightAsm(l) : lang === 'shell' ? highlightShell(l) : <span className="text-fg-2">{l}</span>}
@@ -108,7 +108,7 @@ export function TerminalTabs({ tabs, className }: { tabs: { name: string; code: 
         ))}
         <CopyButton className="ml-auto" text={tab.code.split('\n').filter((l) => l.startsWith('$ ')).map((l) => l.slice(2)).join('\n')} />
       </div>
-      <pre role="tabpanel" className="h-[300px] overflow-auto p-3.5 font-mono text-[12.5px] leading-[1.65] scroll-thin">
+      <pre role="tabpanel" className="h-[300px] overflow-auto p-3.5 font-mono text-[12.5px] leading-[1.65]">
         {tab.code.split('\n').map((l, i) => <div key={i} className="min-h-[1lh] whitespace-pre">{highlightShell(l)}</div>)}
       </pre>
     </div>

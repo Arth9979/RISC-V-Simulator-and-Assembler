@@ -1,6 +1,7 @@
 # Page thrashing: sweeps an 8-page array four times with only 4 frames of 256 bytes.
-# The sweep is larger than memory, so LRU and FIFO evict every page just before it is needed again.
-# Optimal keeps some pages resident: switch the policy in Settings, or add frames, and compare the page faults.
+# The sweep is larger than memory, so LRU and FIFO evict every page
+# just before it is needed again. Optimal keeps some pages resident:
+# switch the policy in Settings, or add frames, and compare the page faults.
 .data
 array:  .space 2048             # 8 pages of 256 bytes
 .text

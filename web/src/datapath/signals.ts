@@ -84,7 +84,7 @@ export function frameOf(c: Cycle | null): Frame {
   block('pcMux', pcSel !== undefined, [['Select', d.pcSrc === 'ex' ? 'EX target (misprediction)' : d.pcSrc === 'btb' ? 'BTB target' : d.pcSrc === 'pc+4' ? 'PC+4'
     : d.pcSrc === 'hold' ? 'none: PC holds' : 'none: trap'], ['Next PC', hex(d.nextPc)]], { select: pcSel })
   block('pc', !!f, [['Value', f ? hex(f.pc) : '–'], ['Write enable', d.hazard.stall ? '0 (stall)' : '1']],
-    { inner: f ? [{ text: short(f.pc) }] : d.hazard.stall ? [{ text: 'hold', color: 'var(--tone-amber)' }] : [] })
+    { inner: f ? [{ text: short(f.pc) }] : d.hazard.stall ? [{ text: 'hold', color: 'var(--text-primary)' }] : [] })
   block('pcAdd', !!f, f ? [['PC', hex(f.pc)], ['PC + 4', hex(f.pcPlus4)]] : [])
   block('imem', !!f, f ? [['Address', hex(f.pc)], ['Instruction', f.instr !== undefined ? hex(f.instr) : 'fault']] : [],
     { inner: f ? [{ text: `[${short(f.pc)}]` }, { text: f.instr !== undefined ? hex(f.instr) : 'fault', color: f.instr !== undefined ? 'var(--text-primary)' : 'var(--tone-red)' },

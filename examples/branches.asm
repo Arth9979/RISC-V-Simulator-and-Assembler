@@ -1,6 +1,8 @@
-# Branch prediction: nested loops. The inner loop's branch is taken 3 times, then falls through.
-# A 1-bit predictor mispredicts it twice per outer iteration (at the exit and again on re-entry);
-# a 2-bit counter only once. Switch the predictor in Settings and compare the mispredictions in Analytics.
+# Branch prediction: nested loops.
+# The inner loop's branch is taken 3 times, then falls through. A 1-bit predictor
+# mispredicts it twice per outer iteration (at the exit and again on re-entry);
+# a 2-bit counter only once. Switch the predictor in Settings
+# and compare the mispredictions in Analytics.
 .text
         li   s0, 0              # total
         li   t0, 16             # outer iterations

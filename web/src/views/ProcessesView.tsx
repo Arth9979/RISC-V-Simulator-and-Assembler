@@ -1,10 +1,11 @@
 // Processes: every program in the editor runs as its own process. A table of their state and timing, a
 // timeline of which one had the CPU (rebuilt from the kernel's events), and the scheduling policy.
 import { useEffect, useMemo, useState } from 'react'
-import { Cpu, Plus, Users } from 'lucide-react'
+import * as Collapsible from '@radix-ui/react-collapsible'
+import { ChevronRight, Cpu, MemoryStick, Plus, Binary, Users } from 'lucide-react'
 import { MLFQ_BOOST, MLFQ_LEVELS, niceWeight, schedulerInfo, SCHEDULERS } from '../sim/schedulers'
 import type { Options, ProcessState, Scheduler, SimEvent } from '../sim/types'
-import { Button, cn, EmptyState, Kpi, Pill, Section, Segmented, td, th } from '../ui/primitives'
+import { Button, cn, EmptyState, IconButton, Kpi, Pill, Section, Segmented, td, th, Tip } from '../ui/primitives'
 import { pidTone, TONE } from '../ui/semantics'
 
 interface Props {
@@ -138,32 +139,34 @@ export function ProcessesView(p: Props) {
              sub={finished.length && finished.length === processes.length
                ? `turnaround ${fmt(average(finished.map((x) => x.sched.end)))}`
                : 'cycles ready, not running'} />
-        <Kpi label="Context switches" value={p.contextSwitches.toLocaleString()} tone={p.contextSwitches ? 'purple' : undefined}
-             sub={p.idleCycles ? `CPU idle ${p.idleCycles.toLocaleString()} cycles` : 'no idle time'} />
+        <Kpi label="Context switches" value={p.contextSwitches.toLocaleString()}
+             sub={p.contextSwitches ? `one every ${fmt(Math.round(cycles / p.contextSwitches))} cycles` : undefined} />
         <Kpi label={info.slice} value={options.quantum.toLocaleString()} sub={info.sliceHint} />
       </div>
 
-      <Section title="Processes" className="shrink-0" bodyClassName="overflow-x-auto scroll-thin"
+      <Section title="Processes" className="shrink-0" bodyClassName="overflow-x-auto"
                actions={<Segmented label="Scheduler" value={options.scheduler} onChange={p.onScheduler}
                                    options={SCHEDULERS.map((s) => ({ value: s.id, label: s.short }))} />}>
-        <table className="w-full min-w-[820px] text-xs">
+        <table className="w-full text-xs">
           <thead>
             <tr>
-              <th className={th}>Process</th>
-              <th className={th} title="-20 (favoured) to 19; used by the priority, CFS and EEVDF schedulers">Nice</th>
-              <th className={th}>State</th>
-              {sched === 'mlfq' && <th className={th} title="Queue 0 is the top. Instructions used of the queue's allotment">Queue</th>}
-              <th className={cn(th, 'text-right')}>Instructions</th>
-              <th className={cn(th, 'text-right')} title="Cycles in which this process held the CPU, including stalls and switch costs">CPU</th>
-              {weighted && <th className={cn(th, 'text-right')} title="Its weight over the total: the share it gets while all of them are runnable">Fair share</th>}
-              {weighted && <th className={cn(th, 'text-right')} title={sched === 'cfs' ? 'Instructions run × 1024 / weight. The smallest runs next' : 'Instructions run × 1024 / weight'}>vruntime</th>}
-              {sched === 'eevdf' && <th className={cn(th, 'text-right')} title="Average vruntime minus its own: CPU time it is owed (positive) or ahead by. Eligible at 0 or more">Lag</th>}
-              {sched === 'eevdf' && <th className={cn(th, 'text-right')} title="vruntime + request × 1024 / weight. The eligible process with the earliest one runs">Deadline</th>}
+              <th rowSpan={2} className={th}>Process</th>
+              <th rowSpan={2} className={th} title="-20 (favoured) to 19; used by the priority, CFS and EEVDF schedulers">Nice</th>
+              <th rowSpan={2} className={th}>State</th>
+              {sched === 'mlfq' && <th rowSpan={2} className={th} title="Queue 0 is the top. Instructions used of the queue's allotment">Queue</th>}
+              <th rowSpan={2} className={cn(th, 'text-right')}>Instructions</th>
+              <th rowSpan={2} className={cn(th, 'text-right')} title="Cycles in which this process held the CPU, including stalls and switch costs">CPU</th>
+              {weighted && <th rowSpan={2} className={cn(th, 'text-right')} title={(sched === 'cfs' ? 'Instructions run × 1024 / weight. The smallest runs next' : 'Instructions run × 1024 / weight') + '. Hover a value for its fair share'}>vruntime</th>}
+              {sched === 'eevdf' && <th rowSpan={2} className={cn(th, 'text-right')} title="Average vruntime minus its own: CPU time it is owed (positive) or ahead by. Eligible at 0 or more">Lag</th>}
+              {sched === 'eevdf' && <th rowSpan={2} className={cn(th, 'text-right')} title="vruntime + request × 1024 / weight. The eligible process with the earliest one runs">Deadline</th>}
+              <th colSpan={3} className={cn(th, 'text-center')}>Timing (cycles)</th>
+              {options.virtualMemory && <th rowSpan={2} className={cn(th, 'text-right')}>Page faults</th>}
+              <th rowSpan={2} className={cn(th, 'sticky right-0 bg-surface')}><span className="sr-only">Show</span></th>
+            </tr>
+            <tr>
               <th className={cn(th, 'text-right')} title="Cycles ready to run but waiting for the CPU">Waiting</th>
               <th className={cn(th, 'text-right')} title="Cycle it first got the CPU (all processes arrive at cycle 0)">Response</th>
               <th className={cn(th, 'text-right')} title="Cycle it exited (all processes arrive at cycle 0)">Turnaround</th>
-              {options.virtualMemory && <th className={cn(th, 'text-right')}>Page faults</th>}
-              <th className={th}><span className="sr-only">Show</span></th>
             </tr>
           </thead>
           <tbody>
@@ -183,29 +186,30 @@ export function ProcessesView(p: Props) {
                     <NiceInput value={f.nice} onChange={(v) => p.onNice(i, v)} label={`Nice value of P${pid}`}
                                muted={!info.usesNice} />
                   </td>
-                  <td className={td}>{x ? <StateCell proc={x} /> : <span className="text-fg-3">not started</span>}</td>
+                  <td className={td}>{x ? <StateCell proc={x} /> : <span className="text-fg-2">not started</span>}</td>
                   {sched === 'mlfq' && (
                     <td className={td}>
                       {s && x?.state !== 'terminated' && (
                         <span className="flex items-center gap-2">
                           <Pill tone={(s.level ?? 0) === 0 ? 'blue' : (s.level ?? 0) === 1 ? 'purple' : 'slate'}>Q{s.level ?? 0}</Pill>
-                          <span className="num text-fg-3">{(s.used ?? 0).toLocaleString()} / {(options.quantum * 2 ** (s.level ?? 0)).toLocaleString()}</span>
+                          <span className="num text-fg-2">{(s.used ?? 0).toLocaleString()} / {(options.quantum * 2 ** (s.level ?? 0)).toLocaleString()}</span>
                         </span>
                       )}
                     </td>
                   )}
                   <td className={cn(td, 'num text-right')}>{x ? x.instructions.toLocaleString() : ''}</td>
                   <td className={cn(td, 'num text-right')}>
-                    {s && <>{s.runCycles.toLocaleString()} <span className="text-fg-3">{cycles ? `${((100 * s.runCycles) / cycles).toFixed(0)}%` : ''}</span></>}
+                    {s && <>{s.runCycles.toLocaleString()} <span className="text-fg-2">{cycles ? `${((100 * s.runCycles) / cycles).toFixed(0)}%` : ''}</span></>}
                   </td>
                   {weighted && (
-                    <td className={cn(td, 'num text-right text-fg-2')} title={`weight ${niceWeight(f.nice)} of ${totalWeight}`}>
-                      {((100 * niceWeight(f.nice)) / totalWeight).toFixed(0)}%
+                    <td className={cn(td, 'num text-right')}>
+                      <Tip content={<>Fair share <span className="num">{((100 * niceWeight(f.nice)) / totalWeight).toFixed(0)}%</span>: weight {niceWeight(f.nice)} of {totalWeight}</>}>
+                        <span tabIndex={0} className="underline decoration-line-strong decoration-dotted underline-offset-2">{s ? decimal(s.vruntime) : '–'}</span>
+                      </Tip>
                     </td>
                   )}
-                  {weighted && <td className={cn(td, 'num text-right')}>{s ? decimal(s.vruntime) : ''}</td>}
                   {sched === 'eevdf' && (
-                    <td className={cn(td, 'num text-right', s && x?.state !== 'terminated' && ((s.lag ?? 0) >= 0 ? 'text-tgreen' : 'text-fg-3'))}
+                    <td className={cn(td, 'num text-right', s && x?.state !== 'terminated' && ((s.lag ?? 0) >= 0 ? 'text-tgreen' : 'text-fg-2'))}
                         title={s && x?.state !== 'terminated' ? ((s.lag ?? 0) >= 0 ? 'eligible' : 'not eligible: it has had more than its share') : undefined}>
                       {s && x?.state !== 'terminated' ? `${(s.lag ?? 0) > 0 ? '+' : ''}${decimal(s.lag ?? 0)}` : ''}
                     </td>
@@ -215,11 +219,11 @@ export function ProcessesView(p: Props) {
                   <td className={cn(td, 'num text-right')}>{s ? fmt(s.firstRun) : ''}</td>
                   <td className={cn(td, 'num text-right')}>{s ? fmt(s.end) : ''}</td>
                   {options.virtualMemory && <td className={cn(td, 'num text-right')}>{x ? (x.vm?.pageFaults ?? 0).toLocaleString() : ''}</td>}
-                  <td className={cn(td, 'text-right')}>
+                  <td className={cn(td, 'sticky right-0 text-right', pid === p.shownPid && multi && started ? 'bg-hover' : 'bg-surface')}>
                     {x && (
-                      <span className="inline-flex gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => p.onShow(pid, 'pipeline')}>Registers</Button>
-                        <Button size="sm" variant="ghost" onClick={() => p.onShow(pid, 'memory')}>Memory</Button>
+                      <span className="inline-flex gap-0.5">
+                        <IconButton icon={Binary} size="sm" label={`Show P${pid}'s registers`} onClick={() => p.onShow(pid, 'pipeline')} />
+                        <IconButton icon={MemoryStick} size="sm" label={`Show P${pid}'s memory`} onClick={() => p.onShow(pid, 'memory')} />
                       </span>
                     )}
                   </td>
@@ -229,7 +233,7 @@ export function ProcessesView(p: Props) {
           </tbody>
         </table>
         {started && live > 1 && (
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-subtle px-2 py-1.5 text-2xs text-fg-3">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-subtle px-2 py-1.5 text-2xs text-fg-2">
             <span>Ready, next to run first:</span>
             {order.length
               ? order.map((pid, i) => (
@@ -244,21 +248,16 @@ export function ProcessesView(p: Props) {
         )}
       </Section>
 
-      <Section title="Schedule" className="min-h-[220px] md:min-h-0 md:flex-1" bodyClassName="overflow-auto scroll-thin"
-               actions={started && <span className="num text-2xs text-fg-3">{segments.filter((s) => s.pid).length.toLocaleString()} turns · {cycles.toLocaleString()} cycles</span>}>
-        {started ? (
-          <div className="space-y-4 p-3">
-            <Timeline processes={processes} segments={segments} asleep={asleep} events={events} cycles={cycles} />
-            <Explain {...p} />
-          </div>
-        ) : (
-          <div className="space-y-4 p-3">
+      <Section title="Schedule" className="min-h-[220px] md:min-h-0 md:flex-1" bodyClassName="overflow-auto"
+               actions={started && <span className="num text-2xs text-fg-2">{segments.filter((s) => s.pid).length.toLocaleString()} turns · {cycles.toLocaleString()} cycles</span>}>
+        <div className="p-3">
+          {started ? <Timeline processes={processes} segments={segments} asleep={asleep} events={events} cycles={cycles} /> : (
             <EmptyState icon={Cpu} title="Not started">
               Step or run to start the {p.programs.length} processes. Switching the scheduler or a nice value restarts them.
             </EmptyState>
-            <Explain {...p} />
-          </div>
-        )}
+          )}
+        </div>
+        <Explain {...p} />
       </Section>
     </div>
   )
@@ -275,7 +274,7 @@ function NiceInput({ value, onChange, label, muted }: { value: number; onChange:
   return (
     <input type="number" min={-20} max={19} step={1} value={text} aria-label={label}
            title={muted ? 'Only the priority, CFS and EEVDF schedulers use nice values' : '-20 (favoured) to 19'}
-           className={cn('control num h-6 w-14 text-right', muted && 'opacity-50')}
+           className={cn('control num h-6 w-12 px-1.5 text-right', muted && 'opacity-50')}
            onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
   )
 }
@@ -284,9 +283,9 @@ function StateCell({ proc }: { proc: ProcessState }) {
   if (proc.state === 'running') return <Pill tone="blue">running</Pill>
   if (proc.state === 'ready') return <Pill>ready</Pill>
   if (proc.state === 'sleeping')
-    return <span className="flex items-center gap-2"><Pill tone="teal">sleeping</Pill>{proc.sched.wakeAt !== undefined && <span className="num text-fg-3">until {proc.sched.wakeAt.toLocaleString()}</span>}</span>
-  if (proc.reason === 'exit') return <span className="flex items-center gap-2"><Pill tone="green">exited</Pill><span className="num text-fg-3">code {proc.exitCode}</span></span>
-  return <span className="flex min-w-0 items-center gap-2"><Pill tone="red">killed</Pill><span className="truncate text-fg-3" title={proc.reason}>{proc.reason}</span></span>
+    return <span className="flex items-center gap-2"><Pill tone="teal">sleeping</Pill>{proc.sched.wakeAt !== undefined && <span className="num text-fg-2">until {proc.sched.wakeAt.toLocaleString()}</span>}</span>
+  if (proc.reason === 'exit') return <span className="flex items-center gap-2"><Pill tone="green">exited</Pill><span className="num text-fg-2">code {proc.exitCode}</span></span>
+  return <span className="flex min-w-0 items-center gap-2"><Pill tone="red">killed</Pill><span className="truncate text-fg-2" title={proc.reason}>{proc.reason}</span></span>
 }
 
 /** 1, 2, 5 x 10^k: about six labelled ticks across the run. */
@@ -368,14 +367,24 @@ function Timeline({ processes, segments, asleep, events, cycles }:
         </div>
         <div className="relative mt-1 h-4">
           {ticks(cycles).map((t) => (
-            <span key={t} className="num absolute -translate-x-1/2 text-[10px] text-fg-3 first:translate-x-0" style={{ left: `${x(t)}%` }}>
+            <span key={t} className="num absolute -translate-x-1/2 text-[10px] text-fg-2 first:translate-x-0" style={{ left: `${x(t)}%` }}>
               {t.toLocaleString()}
             </span>
           ))}
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-fg-3">
-          <span className="flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-fg-3/60" />holds the CPU</span>
-          {asleep.length > 0 && <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded-full bg-fg-3/60" />asleep</span>}
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-fg-2">
+          <span className="flex items-center gap-1.5">
+            <span className="flex h-2.5 w-4 overflow-hidden rounded-sm opacity-85">
+              {processes.slice(0, 4).map((q) => <span key={q.pid} className="h-full flex-1" style={{ background: `var(--tone-${pidTone(q.pid)})` }} />)}
+            </span>holds the CPU
+          </span>
+          {asleep.length > 0 && (
+            <span className="flex items-center gap-1.5">
+              <span className="flex h-0.5 w-4 overflow-hidden rounded-full opacity-55">
+                {processes.slice(0, 4).map((q) => <span key={q.pid} className="h-full flex-1" style={{ background: `var(--tone-${pidTone(q.pid)})` }} />)}
+              </span>asleep
+            </span>
+          )}
           {idle.length > 0 && <span className="flex items-center gap-1.5"><span className="h-3 w-4 rounded-sm bg-line-subtle" />CPU idle</span>}
           <span className="flex items-center gap-1.5"><span className="h-3 w-0.5 rounded-full bg-tgreen" />exit</span>
           <span className="flex items-center gap-1.5"><span className="h-3 w-0.5 rounded-full bg-tred" />killed</span>
@@ -391,6 +400,8 @@ function Timeline({ processes, segments, asleep, events, cycles }:
     </div>
   )
 }
+
+const EXPLAIN_SEEN = 'rvsim.schedulerHelpSeen'
 
 function Explain({ options }: Props) {
   const { quantum, switchCycles, virtualMemory, tlbFlush, scheduler } = options
@@ -441,8 +452,16 @@ function Explain({ options }: Props) {
       builds up credit by sleeping.
     </>,
   }[scheduler]
+  // open the first time it is seen, collapsed after that
+  const [open, setOpen] = useState(() => !localStorage.getItem(EXPLAIN_SEEN))
+  useEffect(() => localStorage.setItem(EXPLAIN_SEEN, '1'), [])
   return (
-    <div className="max-w-3xl space-y-2 border-t border-line-subtle pt-3 text-xs leading-5 text-fg-2">
+    <Collapsible.Root open={open} onOpenChange={setOpen} className="border-t border-line-subtle">
+      <Collapsible.Trigger className="group flex h-9 w-full items-center gap-1.5 px-3 text-xs font-medium text-fg-2 hover:text-fg">
+        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
+        How {schedulerInfo(scheduler).short} works
+      </Collapsible.Trigger>
+      <Collapsible.Content className="max-w-[68ch] space-y-2 px-3 pb-3 text-xs leading-[1.6] text-fg-2">
       <p>{policy}</p>
       <p>
         <span className="text-fg">Sleeping.</span> A program gives up the CPU with <span className="num text-fg">ecall</span> 32:
@@ -461,6 +480,7 @@ function Explain({ options }: Props) {
         <span className="text-fg">Waiting, response and turnaround.</span> Every process arrives at cycle 0. Waiting counts the cycles
         it was ready but another process had the CPU; response is when it first ran; turnaround is when it exited.
       </p>
-    </div>
+      </Collapsible.Content>
+    </Collapsible.Root>
   )
 }

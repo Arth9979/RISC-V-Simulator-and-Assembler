@@ -1,11 +1,14 @@
 // One colour per meaning, used by every view (values per theme live in index.css):
 //   blue    fetch (IF), reads, active
 //   green   decode (ID), hits, writes, taken / correct
-//   amber   execute (EX), stalls, dirty pages, warnings
+//   amber   EX in pipeline and stage contexts; elsewhere warnings, dirty pages/blocks and evictions.
+//           Rule: amber never means two things in the same view or legend.
 //   purple  memory (MEM)
 //   pink    forwarding (bypass paths)
 //   teal    write back (WB)
 //   red     flushes, mispredictions, page faults, traps, kills
+// Stalls have no colour: they are neutral diagonal hatching (.hatch-stall in CSS, #dp-stall in the datapath SVG)
+// with neutral text, so a stall can never be mistaken for an instruction in EX.
 import type { EventKind, StageName } from '../sim/types'
 
 export type Tone = 'blue' | 'green' | 'amber' | 'purple' | 'pink' | 'teal' | 'red' | 'slate'
@@ -22,6 +25,10 @@ export const TONE: Record<Tone, { pill: string; soft: string; text: string; bar:
   slate: { pill: 'bg-tslate-bg text-fg-2 ring-line', soft: 'bg-tslate-bg', text: 'text-fg-2', bar: 'bg-fg-3', border: 'border-line', top: 'before:bg-fg-3' },
 }
 
+// KPIs are neutral unless a threshold says otherwise: a hit rate under 70% is a warning, under 50% bad.
+export const rateTone = (hits: number, total: number): Tone | undefined =>
+  !total ? undefined : hits / total < 0.5 ? 'red' : hits / total < 0.7 ? 'amber' : undefined
+
 export const STAGE_TONE: Record<StageName, Tone> = { IF: 'blue', ID: 'green', EX: 'amber', MEM: 'purple', WB: 'teal' }
 
 export const EVENT_TONE: Record<EventKind, Tone> = {
@@ -31,7 +38,7 @@ export const EVENT_TONE: Record<EventKind, Tone> = {
   'context-switch': 'purple',
   kill: 'red',
   exit: 'green',
-  breakpoint: 'amber',
+  breakpoint: 'red',
   sleep: 'teal',
   wake: 'teal',
   idle: 'slate',
@@ -52,7 +59,8 @@ export const EVENT_LABEL: Record<EventKind, string> = {
   level: 'Queue',
 }
 
-export const REGION_TONE: Record<string, Tone> = { code: 'blue', data: 'amber', heap: 'purple', stack: 'green' }
+// data is teal, not amber: the views that show regions also mark dirty pages in amber
+export const REGION_TONE: Record<string, Tone> = { code: 'blue', data: 'teal', heap: 'purple', stack: 'green' }
 
 // Per-process colours (pid 1, 2, ...).
 export const PID_TONE: Tone[] = ['blue', 'purple', 'teal', 'amber', 'green', 'red']

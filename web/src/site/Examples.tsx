@@ -41,7 +41,7 @@ export default function Examples() {
         through it or change the configuration and compare.
       </PageHeader>
 
-      <div className="-mx-4 mt-10 flex gap-2 overflow-x-auto px-4 pb-1 scroll-thin sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter by topic">
+      <div className="-mx-4 mt-10 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter by topic">
         {(['All', ...TOPICS] as const).map((t) => (
           <button key={t} type="button" onClick={() => setTopic(t)} aria-pressed={topic === t}
                   className={cn('h-8 shrink-0 rounded-full border px-3.5 text-sm transition-colors',

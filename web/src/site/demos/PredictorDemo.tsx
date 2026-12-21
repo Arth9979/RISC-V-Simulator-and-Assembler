@@ -101,7 +101,7 @@ export function PredictorDemo({ tabs }: { tabs?: ReactNode }) {
         </span>
       </div>
 
-      <div className="overflow-x-auto scroll-thin">
+      <div className="overflow-x-auto">
         <table className="w-full min-w-[560px] text-xs">
           <thead>
             <tr className="text-left text-2xs text-fg-3">

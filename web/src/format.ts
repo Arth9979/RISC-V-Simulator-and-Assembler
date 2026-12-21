@@ -4,6 +4,8 @@ export const ABI = ['zero', 'ra', 'sp', 'gp', 'tp', 't0', 't1', 't2', 's0', 's1'
 export const hex = (v: number, digits = 8) => '0x' + (v >>> 0).toString(16).padStart(digits, '0')
 export const shortHex = (v: number) => '0x' + (v >>> 0).toString(16)
 export const signed = (v: number) => v | 0
+/** "1 hit", "2 hits", "1 miss", "3 misses" */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
 
 export type Radix = 'hex' | 'dec' | 'udec'
 export function formatWord(v: number, radix: Radix) {

@@ -66,13 +66,15 @@
   --tone-teal: #39c5cf;   --tone-teal-bg: #102629;
   --tone-red: #f85149;    --tone-red-bg: #2d1418;
   --tone-slate: #8b949e;  --tone-slate-bg: #1e242c;
+  /* categorical series (instruction mix): softer than the tones so they never read as pipeline stages */
+  --cat-1: #8fa4d8; --cat-2: #d4917a; --cat-3: #9dbf8a; --cat-4: #c49ac0; --cat-5: #d9c27f; --cat-6: #7fb8b0; --cat-7: #a29a8e;
 
   --diff-read-bg: rgba(88, 166, 255, 0.16);
   --diff-write-bg: rgba(86, 211, 100, 0.18);
   --diff-bad-bg: rgba(248, 81, 73, 0.18);
   --diff-change-bg: rgba(227, 179, 65, 0.16);
 
-  --syntax-comment: #6e7681;
+  --syntax-comment: var(--text-secondary);
   --syntax-mnemonic: #ff7b72;
   --syntax-directive: #d2a8ff;
   --syntax-label: #ffa657;
@@ -111,13 +113,14 @@
   --tone-teal: #0f766e;   --tone-teal-bg: #f0fdfa;
   --tone-red: #b91c1c;    --tone-red-bg: #fef2f2;
   --tone-slate: #57606a;  --tone-slate-bg: #f1f5f9;
+  --cat-1: #4a62a8; --cat-2: #b0583c; --cat-3: #5a8a43; --cat-4: #8e5a8a; --cat-5: #8f7320; --cat-6: #3d8079; --cat-7: #7a7064;
 
   --diff-read-bg: rgba(37, 99, 235, 0.12);
   --diff-write-bg: rgba(22, 163, 74, 0.14);
   --diff-bad-bg: rgba(220, 38, 38, 0.12);
   --diff-change-bg: rgba(217, 119, 6, 0.14);
 
-  --syntax-comment: #6e7781;
+  --syntax-comment: var(--text-secondary);
   --syntax-mnemonic: #cf222e;
   --syntax-directive: #8250df;
   --syntax-label: #953800;
@@ -134,6 +137,9 @@
 
 :root {
   --dp-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  /* Stalls are neutral diagonal hatching, never a stage colour: the stripe is the idle-wire grey lifted toward the
+     secondary text so it reads on both themes' canvases. Used by .hatch-stall (HTML) and #dp-stall (SVG). */
+  --stall-stripe: color-mix(in srgb, var(--dp-idle) 55%, var(--text-secondary));
   --dp-sans: "Inter Variable", Inter, "Segoe UI", system-ui, sans-serif;
 }
 
@@ -162,10 +168,30 @@
     @apply h-7 rounded border border-line bg-elevated px-2 text-[13px] text-fg hover:border-line-strong
       disabled:cursor-default disabled:opacity-40;
   }
-  .scroll-thin {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
-  }
+}
+
+/* ---------- scrollbars: thin, token-coloured, no arrow buttons (every scroll area, including CodeMirror) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+::-webkit-scrollbar-button {
+  display: none;
 }
 
 /* ---------- CodeMirror */
@@ -191,14 +217,14 @@
 .editor .cm-gutters {
   background: var(--bg-surface);
   border-right: 1px solid var(--border-subtle);
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .editor .cm-activeLine {
   background: color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 .editor .cm-activeLineGutter {
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 .editor .cm-selectionBackground,
 .editor .cm-focused .cm-selectionBackground {
@@ -233,23 +259,25 @@
 .editor .cm-stage {
   position: relative;
 }
-.editor .cm-stage::after {
-  content: attr(data-stages);
-  position: absolute;
-  right: 8px;
-  top: 2px;
-  font: 600 10px/14px var(--font-mono);
-  padding: 0 4px;
-  border-radius: 3px;
-  color: var(--text-secondary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-}
 .editor .cm-stage-IF { background: color-mix(in srgb, var(--tone-blue) 9%, transparent); box-shadow: inset 2px 0 0 var(--tone-blue); }
 .editor .cm-stage-ID { background: color-mix(in srgb, var(--tone-green) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-green); }
 .editor .cm-stage-EX { background: color-mix(in srgb, var(--tone-amber) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-amber); }
 .editor .cm-stage-MEM { background: color-mix(in srgb, var(--tone-purple) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-purple); }
 .editor .cm-stage-WB { background: color-mix(in srgb, var(--tone-teal) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-teal); }
+/* gutters total ~48px: breakpoints 14 + line numbers ~23 + a narrow error-marker column */
+.editor .cm-gutter-lint {
+  width: 10px;
+}
+.editor .cm-gutter-lint .cm-gutterElement {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.editor .cm-gutter-lint .cm-lint-marker {
+  width: 8px;
+  height: 8px;
+}
 .editor .cm-tooltip {
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
@@ -266,6 +294,12 @@
   background-image: none;
   text-decoration: underline wavy var(--tone-red);
   text-underline-offset: 3px;
+}
+
+/* ---------- stall hatching (pipeline timing cells, legends) */
+.hatch-stall {
+  /* softer than the SVG hatch: text sits on top of it in the timing diagram */
+  background-image: repeating-linear-gradient(45deg, color-mix(in srgb, var(--stall-stripe) 50%, transparent) 0 3px, transparent 3px 6px);
 }
 
 /* ---------- change highlights: a short tint that settles */
