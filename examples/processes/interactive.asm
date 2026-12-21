@@ -1,4 +1,5 @@
-# Interactive process: does a little work, prints a line, then sleeps as if waiting for the user.
+# Interactive process: does a little work, prints a line,
+# then sleeps as if waiting for the user.
 # Its waiting time shows how quickly each scheduler gives it the CPU back after it wakes.
 .text
         li   s0, 1              # line number

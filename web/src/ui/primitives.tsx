@@ -14,14 +14,16 @@ type ButtonProps = ComponentProps<'button'> & {
   variant?: 'default' | 'primary' | 'ghost'
   icon?: LucideIcon
   size?: 'sm' | 'md'
+  joined?: 'left' | 'right'   // the first or second half of a two-button group: square inner corners
 }
 
-export function Button({ variant = 'default', icon: Icon, size = 'md', className, children, ...rest }: ButtonProps) {
+export function Button({ variant = 'default', icon: Icon, size = 'md', joined, className, children, ...rest }: ButtonProps) {
   return (
     <button
       type="button"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded font-medium whitespace-nowrap transition-colors select-none',
+        'inline-flex shrink-0 items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-colors select-none',
+        joined === 'left' ? 'rounded-l' : joined === 'right' ? '-ml-px rounded-r' : 'rounded',
         'disabled:pointer-events-none disabled:opacity-35',
         size === 'md' ? 'h-7 px-2.5 text-[13px]' : 'h-6 px-2 text-xs',
         variant === 'primary' && 'bg-accent text-accent-fg hover:opacity-90',
@@ -48,6 +50,30 @@ export function IconButton({ icon: Icon, label, tip, size = 'md', className, ...
               {...rest}>
         <Icon className={size === 'md' ? 'size-4' : 'size-3'} strokeWidth={1.75} aria-hidden />
       </button>
+    </Tip>
+  )
+}
+
+// ---------------------------------------------------------------- run status: a neutral pill whose dot carries the state
+export type RunState = 'ready' | 'running' | 'paused' | 'done' | 'error'
+const STATE_DOT: Record<RunState, string> = { ready: 'bg-fg-2', running: 'bg-tgreen', paused: 'bg-tamber', done: 'bg-fg-3', error: 'bg-tred' }
+
+export function StatusPill({ state, children }: { state: RunState; children: ReactNode }) {
+  return (
+    <span role="status" className={cn('inline-flex h-[18px] shrink-0 items-center gap-1.5 rounded bg-tslate-bg px-1.5 text-2xs font-medium whitespace-nowrap ring-1 ring-line ring-inset',
+      state === 'error' ? 'text-tred' : 'text-fg')}>
+      <span className={cn('size-1.5 shrink-0 rounded-full', STATE_DOT[state])} aria-hidden />
+      {children}
+    </span>
+  )
+}
+
+// ---------------------------------------------------------------- replacement order, one form everywhere
+// "LRU 1" / "FIFO 1": 1 is the most recently used (or loaded) entry; the highest number goes next.
+export function RecencyRank({ policy, n }: { policy: 'lru' | 'fifo'; n: number }) {
+  return (
+    <Tip content={policy === 'lru' ? '1 = most recently used' : '1 = most recently loaded'}>
+      <span className="num text-[10px] whitespace-nowrap text-fg-2">{policy.toUpperCase()} {n}</span>
     </Tip>
   )
 }

@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { MemoryStick } from 'lucide-react'
-import { Button, cn, CountBadge, EmptyState, Pill, Section, Segmented, td, th } from '../ui/primitives'
+import { Button, cn, CountBadge, EmptyState, Kpi, Pill, RecencyRank, Section, Segmented, td, th, Tip } from '../ui/primitives'
 import { pidTone, REGION_TONE, TONE } from '../ui/semantics'
-import { shortHex } from '../format'
+import { plural, shortHex } from '../format'
 import { Split } from '../ui/Split'
 import type { TlbEntry, VmDetail, VmStats } from '../sim/types'
 
@@ -41,15 +41,15 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
   const tlbTotal = stats ? stats.tlbHits + stats.tlbMisses : 0
   return (
     <div className="flex min-h-0 flex-col gap-2 md:h-full">
-      <div className="num flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-2">
-        <span><span className="text-fg">{vm.pageSize}</span> B pages</span>
-        <span><span className="text-fg">{vm.frames.length}</span> frames</span>
-        <span><span className="text-fg">{vm.policy}</span> replacement</span>
-        {stats && <span>page faults <span className={stats.pageFaults ? 'text-tred' : 'text-fg'}>{stats.pageFaults.toLocaleString()}</span></span>}
-        {stats && <span>evictions <span className="text-fg">{stats.evictions.toLocaleString()}</span></span>}
-        {stats && <span>dirty write-backs <span className={stats.writebacks ? 'text-tamber' : 'text-fg'}>{stats.writebacks.toLocaleString()}</span></span>}
-        {exited && <span className="ml-auto text-tamber">Program exited: frames released; page table shown as at exit</span>}
+      <div className="grid shrink-0 grid-cols-3 gap-2 lg:grid-cols-6">
+        <Kpi label="Page size" value={`${vm.pageSize} B`} />
+        <Kpi label="Physical frames" value={vm.frames.length} sub={`${used} in use`} />
+        <Kpi label="Replacement" value={vm.policy.toUpperCase()} />
+        <Kpi label="Page faults" value={(stats?.pageFaults ?? 0).toLocaleString()} />
+        <Kpi label="Evictions" value={(stats?.evictions ?? 0).toLocaleString()} />
+        <Kpi label="Dirty write-backs" value={(stats?.writebacks ?? 0).toLocaleString()} />
       </div>
+      {exited && <p className="shrink-0 px-1 text-xs text-tamber">Program exited: frames released; page table shown as at exit.</p>}
       <div className="md:min-h-0 md:flex-1">
       <Split id="vm" orientation="vertical" initial={0.55} minFirst={140} minSecond={120} stacked={['auto', '60vh']}>
       <Split id="vm-top" initial={0.6} minFirst={240} minSecond={220}>
@@ -57,11 +57,10 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
           <Frames vm={vm} prev={prevVm} regionOf={regionOf} />
         </Section>
         <Section title="TLB" className="h-full" bodyClassName="flex flex-col"
-                 actions={vm.tlb.length > 0 && (
+                 actions={vm.tlb.length > 0 && stats && (
                    <span className="num text-2xs text-fg-2">
-                     <span className="text-tgreen">{stats?.tlbHits.toLocaleString() ?? 0}</span> hits ·{' '}
-                     <span className="text-tred">{stats?.tlbMisses.toLocaleString() ?? 0}</span> misses ·{' '}
-                     <span className="text-fg">{tlbTotal ? ((100 * stats!.tlbHits) / tlbTotal).toFixed(1) + '%' : '–'}</span>
+                     <span className="text-fg">{plural(stats.tlbHits, 'hit')}</span> · <span className="text-fg">{plural(stats.tlbMisses, 'miss', 'misses')}</span> ·{' '}
+                     <span className="text-fg">{tlbTotal ? ((100 * stats.tlbHits) / tlbTotal).toFixed(1) + '%' : '–'}</span>
                    </span>
                  )}>
           <Tlb entries={vm.tlb} prev={prevVm?.tlb} pageSize={vm.pageSize} />
@@ -74,22 +73,33 @@ export function VmView({ vm, prevVm, stats, enabled, exited, onEnable }: Props) 
   )
 }
 
+// A small dot in the region's colour; the name itself stays neutral text.
+function Region({ name }: { name: string }) {
+  if (!name) return null
+  return (
+    <span className="inline-flex items-center gap-1.5 capitalize">
+      <span className={cn('size-1.5 shrink-0 rounded-full', TONE[REGION_TONE[name] ?? 'slate'].bar)} aria-hidden />{name}
+    </span>
+  )
+}
+
 function Frames({ vm, prev, regionOf }: { vm: VmDetail; prev: VmDetail | null; regionOf: (pid: number, vpn: number) => string }) {
   const allocated = vm.frames.map((f, i) => ({ f, i })).filter((x) => x.f.allocated)
+  // 1 = most recently used / loaded
   const rank = (key: 'loadSeq' | 'lastUse') =>
-    new Map([...allocated].sort((a, b) => (a.f[key] ?? 0) - (b.f[key] ?? 0)).map((x, r) => [x.i, r + 1]))
+    new Map([...allocated].sort((a, b) => (b.f[key] ?? 0) - (a.f[key] ?? 0)).map((x, r) => [x.i, r + 1]))
   const fifo = rank('loadSeq'), lru = rank('lastUse')
   const policy = vm.policy.toLowerCase()
   const full = allocated.length === vm.frames.length
-  const firstOf = (m: Map<number, number>) => [...m].find(([, r]) => r === 1)?.[0]
-  const victim = !full ? -1 : policy === 'fifo' ? firstOf(fifo) : policy === 'lru' ? firstOf(lru) : policy === 'clock' ? vm.clockHand : -1
+  const lastOf = (m: Map<number, number>) => [...m].find(([, r]) => r === m.size)?.[0]
+  const victim = !full ? -1 : policy === 'fifo' ? lastOf(fifo) : policy === 'lru' ? lastOf(lru) : policy === 'clock' ? vm.clockHand : -1
   const multi = vm.processes.length > 1
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-1.5 p-2">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-1.5 p-2">
       {vm.frames.map((f, i) => {
         if (!f.allocated)
           return (
-            <div key={i} className="flex h-[74px] flex-col rounded border border-dashed border-line px-2 py-1.5">
+            <div key={i} className="flex h-[68px] flex-col rounded border border-dashed border-line px-1.5 py-1">
               <span className="num text-2xs text-fg-2">F{i}</span>
               <span className="m-auto text-2xs text-fg-2">free</span>
             </div>
@@ -97,27 +107,36 @@ function Frames({ vm, prev, regionOf }: { vm: VmDetail; prev: VmDetail | null; r
         const before = prev?.frames[i]
         const loaded = !!before && (!before.allocated || before.vpn !== f.vpn || before.pid !== f.pid)
         const region = regionOf(f.pid!, f.vpn!)
-        const meta = policy === 'lru' ? `LRU #${lru.get(i)}` : policy === 'clock' ? (vm.clockHand === i ? 'hand ▸' : `R=${f.referenced ? 1 : 0}`) : `in #${fifo.get(i)}`
-        return (
-          <div key={`${i}-${f.pid}-${f.vpn}`}
-               className={cn('flex h-[74px] flex-col rounded border bg-elevated px-2 py-1.5',
-                 loaded ? 'flash-bad border-tred/50' : victim === i ? 'border-tamber/60' : 'border-line')}
-               title={victim === i ? 'next victim if a page must be evicted' : undefined}>
-            <div className="flex items-center gap-1.5">
-              <span className="num text-2xs text-fg-2">F{i}</span>
-              {multi && <Pill tone={pidTone(f.pid!)}>P{f.pid}</Pill>}
-              <span className={cn('text-2xs capitalize', TONE[REGION_TONE[region] ?? 'slate'].text)}>{region}</span>
-              <span className="ml-auto flex gap-0.5">
-                {f.dirty && <Pill tone="amber" title="dirty">D</Pill>}
-                {f.referenced && <Pill tone="green" title="referenced">R</Pill>}
-              </span>
-            </div>
-            <div className="num mt-1 text-[13px] text-fg">{shortHex(f.vpn! * vm.pageSize)}</div>
-            <div className="num mt-auto flex text-2xs text-fg-2">
-              {meta}
-              {victim === i && <span className="ml-auto text-tamber">next victim</span>}
-            </div>
+        const order = policy === 'lru' ? <RecencyRank policy="lru" n={lru.get(i)!} /> : policy === 'fifo' ? <RecencyRank policy="fifo" n={fifo.get(i)!} />
+          : policy === 'clock' && vm.clockHand === i ? <span className="text-[10px] text-fg-2">hand ▸</span> : null
+        const details = (
+          <div className="space-y-0.5">
+            <div>Frame {i}{multi && ` · process ${f.pid}`}{region && ` · ${region}`}</div>
+            <div className="num">VPN {shortHex(f.vpn!)} · base VA {shortHex(f.vpn! * vm.pageSize)}</div>
+            <div>{f.referenced ? 'Referenced' : 'Not referenced'} · {f.dirty ? 'dirty (written back when evicted)' : 'clean'}</div>
+            {victim === i && <div className="text-tamber">Next victim if a page must be evicted</div>}
           </div>
+        )
+        return (
+          <Tip key={`${i}-${f.pid}-${f.vpn}`} content={details}>
+            <div tabIndex={0}
+                 className={cn('flex h-[68px] min-w-0 flex-col rounded border bg-elevated px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-focus',
+                   loaded ? 'flash-bad border-tred/50' : victim === i ? 'border-tamber/60' : 'border-line')}>
+              <div className="flex items-center gap-1">
+                <span className="num text-2xs text-fg-2">F{i}</span>
+                {multi && <span className={cn('num rounded-[3px] px-1 text-[10px] leading-4 font-semibold', TONE[pidTone(f.pid!)].soft, TONE[pidTone(f.pid!)].text)}>P{f.pid}</span>}
+                <span className="ml-auto">{order}</span>
+              </div>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                <span className={cn('size-1.5 shrink-0 rounded-full', TONE[REGION_TONE[region] ?? 'slate'].bar)} aria-hidden />
+                <span className="num truncate text-xs text-fg">{shortHex(f.vpn!)}</span>
+              </div>
+              <div className="mt-auto flex gap-1">
+                {f.referenced && <span className="rounded-[3px] bg-hover px-1 text-[10px] leading-4 text-fg">Ref</span>}
+                {f.dirty && <span className="rounded-[3px] bg-tamber-bg px-1 text-[10px] leading-4 text-tamber">Dirty</span>}
+              </div>
+            </div>
+          </Tip>
         )
       })}
     </div>
@@ -147,12 +166,12 @@ function Tlb({ entries, prev, pageSize }: { entries: TlbEntry[]; prev?: TlbEntry
               <tr key={`${i}-${e.stamp ?? 0}-${e.valid}`} className={cn(filled || invalidated ? 'flash-bad' : hit && 'flash-write')}>
                 <td className={cn(td, 'num text-right text-fg-2')}>{i}</td>
                 <td className={cn(td, 'num', !e.valid && 'text-fg-3')}>{e.valid ? e.pid : '–'}</td>
-                <td className={cn(td, 'num', !e.valid && 'text-fg-3')} title={e.valid ? `page ${shortHex(e.vpn! * pageSize)}` : undefined}>{e.valid ? shortHex(e.vpn!) : '–'}</td>
+                <td className={cn(td, 'num', !e.valid && 'text-fg-3')} title={e.valid ? `base VA ${shortHex(e.vpn! * pageSize)}` : undefined}>{e.valid ? shortHex(e.vpn!) : '–'}</td>
                 <td className={cn(td, 'num', !e.valid && 'text-fg-3')}>{e.valid ? e.frame : '–'}</td>
                 <td className={cn(td, e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? 'yes' : 'no'}</td>
                 <td className={cn(td, 'num text-fg-2')}>
                   <span className="inline-flex items-center gap-2">
-                    {e.valid && (ages.get(i) === 1 ? 'newest' : `#${ages.get(i)}`)}
+                    {e.valid && <RecencyRank policy="lru" n={ages.get(i)!} />}
                     {hit && <Pill tone="green">HIT</Pill>}
                     {filled && <Pill tone="red">MISS</Pill>}
                     {invalidated && <Pill tone="red">INVALIDATED</Pill>}
@@ -167,7 +186,7 @@ function Tlb({ entries, prev, pageSize }: { entries: TlbEntry[]; prev?: TlbEntry
   )
 }
 
-const COLS = 'grid-cols-[120px_90px_80px_70px_96px_60px_60px_minmax(0,1fr)]'
+const COLS = 'grid-cols-[96px_110px_96px_72px_70px_96px_56px_84px_minmax(0,1fr)]'
 
 function PageTable({ vm, regionOf }: { vm: VmDetail; regionOf: (pid: number, vpn: number) => string }) {
   const [pid, setPid] = useState(vm.processes[0]?.pid ?? 1)
@@ -189,23 +208,24 @@ function PageTable({ vm, regionOf }: { vm: VmDetail; regionOf: (pid: number, vpn
                <span className="num text-2xs text-fg-2">{proc?.pages.filter((p) => p.present).length ?? 0} / {proc?.pages.length ?? 0} resident</span>
              </>}>
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
-        <div className={cn('sticky top-0 z-10 grid min-w-[640px]', COLS)}>
-          {['VPN', 'Region', 'Present', 'Frame', 'Perms', 'Dirty', 'Ref', ''].map((h, i) => <div key={i} className={cn(th, 'flex items-center')}>{h}</div>)}
+        <div className={cn('sticky top-0 z-10 grid min-w-[700px]', COLS)}>
+          {['VPN', 'Base VA', 'Region', 'Present', 'Frame', 'Perms', 'Dirty', 'Referenced', ''].map((h, i) => <div key={i} className={cn(th, 'flex items-center')}>{h}</div>)}
         </div>
-        <div className="relative min-w-[640px]" style={{ height: virtual.getTotalSize() }}>
+        <div className="relative min-w-[700px]" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map((v) => {
             const e = rows[v.index]
             const region = regionOf(proc.pid, e.vpn)
             return (
-              <div key={e.vpn} className={cn('absolute inset-x-0 grid items-center border-b border-line-subtle text-xs', COLS, !e.present && 'text-fg-3')}
+              <div key={e.vpn} className={cn('absolute inset-x-0 grid items-center border-b border-line-subtle text-xs text-fg', COLS, !e.present && 'opacity-50')}
                    style={{ top: v.start, height: v.size }}>
-                <span className="num px-2">{shortHex(e.vpn * vm.pageSize)}</span>
-                <span className={cn('px-2 capitalize', e.present && TONE[REGION_TONE[region] ?? 'slate'].text)}>{region}</span>
-                <span className="px-2">{e.present ? <Pill tone="blue">yes</Pill> : 'no'}</span>
-                <span className="num px-2">{e.present ? e.frame : '–'}</span>
+                <span className="num px-2">{shortHex(e.vpn)}</span>
+                <span className="num px-2 text-fg-2">{shortHex(e.vpn * vm.pageSize)}</span>
+                <span className="px-2"><Region name={region} /></span>
+                <span className={cn('px-2', !e.present && 'text-fg-3')}>{e.present ? 'yes' : 'no'}</span>
+                <span className={cn('num px-2', !e.present && 'text-fg-3')}>{e.present ? e.frame : '–'}</span>
                 <span className="flex gap-0.5 px-2"><Perm on={e.read} label="R" /><Perm on={e.write} label="W" /><Perm on={e.exec} label="X" /></span>
                 <span className="px-2">{e.present && e.dirty ? <Pill tone="amber">D</Pill> : ''}</span>
-                <span className="px-2">{e.present && e.referenced ? <Pill tone="green">R</Pill> : ''}</span>
+                <span className="px-2">{e.present && e.referenced ? <span className="inline-block size-1.5 rounded-full bg-fg" aria-label="referenced" /> : ''}</span>
                 <span />
               </div>
             )
@@ -217,8 +237,10 @@ function PageTable({ vm, regionOf }: { vm: VmDetail; regionOf: (pid: number, vpn
 }
 
 function Perm({ on, label }: { on: boolean; label: string }) {
+  const name = label === 'R' ? 'read' : label === 'W' ? 'write' : 'execute'
   return (
-    <span className={cn('num inline-flex size-[18px] items-center justify-center rounded-[3px] text-2xs',
-      on ? 'bg-hover text-fg ring-1 ring-inset ring-line-strong' : 'text-fg-3/60')}>{label}</span>
+    <span aria-label={`${name} ${on ? 'allowed' : 'not allowed'}`}
+          className={cn('num inline-flex size-[18px] items-center justify-center rounded-[3px] text-2xs',
+            on ? 'bg-hover text-fg ring-1 ring-inset ring-line-strong' : 'text-fg-3/60')}>{label}</span>
   )
 }

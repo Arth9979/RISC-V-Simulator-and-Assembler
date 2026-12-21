@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightToLine, ChevronLeft, ChevronRight, Cpu, Maximize, Minus, Plus, Tags, Waypoints, X } from 'lucide-react'
 import type { Cycle, StageName } from '../sim/types'
-import { cn, EmptyState, IconButton } from '../ui/primitives'
+import { cn, EmptyState, IconButton, Tip } from '../ui/primitives'
 import { STAGE_TONE, TONE } from '../ui/semantics'
 import { COMPACT, useMedia } from '../ui/useMedia'
 import { BLOCK, BLOCKS, BYPASS_LABELS, CONSTANTS, JUNCTIONS, PILLARS, PILLAR_W, STAGE_COLUMNS, VIEW, WIRE, WIRES, Y, labelAnchor } from '../datapath/geometry'
@@ -12,8 +12,17 @@ import { frameOf, type WireState } from '../datapath/signals'
 import { ArrowMarkers, BlockShape, PillarShape, STAGE_VAR, WireShape, wirePath, wireStroke } from '../datapath/svg'
 
 type Target = { kind: 'wire' | 'block' | 'pillar'; id: string }
-type ViewBox = { x: number; y: number; w: number; h: number }
-const FIT: ViewBox = { x: 0, y: 0, w: VIEW.w, h: VIEW.h }
+// Zoom: 'fit' shows the whole drawing; otherwise (x, y) is the drawing point at the top-left corner and s is
+// screen pixels per drawing unit, so s = 1 is 100%: every label at its designed size (10px and up).
+type Zoom = 'fit' | { x: number; y: number; s: number }
+const SESSION_ZOOM = 'rvsim.datapath.zoom'
+const MIN_LABEL = 10                    // drawing units: the smallest text in the drawing
+const readZoom = (): Zoom | null => {
+  try {
+    const z = JSON.parse(sessionStorage.getItem(SESSION_ZOOM) ?? 'null')
+    return z === 'fit' || (z && Number.isFinite(z.x) && Number.isFinite(z.y) && z.s > 0) ? z : null
+  } catch { return null }
+}
 const INSTR_WIRES = new Set(['instr', 'idInstr'])
 const STAGE_NAME: Record<StageName, string> = { IF: 'Fetch', ID: 'Decode', EX: 'Execute', MEM: 'Memory', WB: 'Write back' }
 
@@ -28,7 +37,8 @@ interface Props {
 export function DatapathView({ history, pipelined }: Props) {
   const compact = useMedia(COMPACT)
   const [viewIdx, setViewIdx] = useState<number | null>(null)
-  const [vb, setVb] = useState<ViewBox>(FIT)
+  const [zoomState, setZoom] = useState<Zoom | null>(readZoom)   // null: not chosen yet (decided once the size is known)
+  const [size, setSize] = useState({ w: 0, h: 0 })
   const [labels, setLabels] = useState(false)
   const [showCtrl, setShowCtrl] = useState(true)
   const [hover, setHover] = useState<(Target & { x: number; y: number }) | null>(null)
@@ -36,12 +46,24 @@ export function DatapathView({ history, pipelined }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const svg = useRef<SVGSVGElement>(null)
 
-  // On a phone, start fitted to the height (pan sideways through the stages) rather than shrunk to the width.
   useEffect(() => {
-    const el = svg.current
-    if (!compact || !el || !el.clientHeight) return
-    setVb({ x: 0, y: 0, w: Math.min(VIEW.w, (VIEW.h * el.clientWidth) / el.clientHeight), h: VIEW.h })
-  }, [compact, pipelined])
+    const el = box.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const fitScale = size.w && size.h ? Math.min(size.w / VIEW.w, size.h / VIEW.h) : 1
+  // First visit this session: the whole drawing if its smallest label is still readable (>= 10px), otherwise
+  // 100% from the left, so IF comes first and the rest is a pan away.
+  const zoom: Zoom = zoomState ?? (fitScale * MIN_LABEL >= 10 ? 'fit' : { x: 0, y: 0, s: 1 })
+  const at = zoom === 'fit' ? { x: 0, y: 0, s: fitScale } : zoom
+  const vb = zoom === 'fit' ? { x: 0, y: 0, w: VIEW.w, h: VIEW.h } : { x: at.x, y: at.y, w: (size.w || VIEW.w) / at.s, h: (size.h || VIEW.h) / at.s }
+  const atRef = useRef(at)
+  atRef.current = at
+  useEffect(() => {
+    if (zoomState) try { sessionStorage.setItem(SESSION_ZOOM, JSON.stringify(zoomState)) } catch { /* storage unavailable */ }
+  }, [zoomState])
 
   // Follow the newest cycle unless an earlier one is being viewed; forget a position past the end.
   useEffect(() => {
@@ -72,15 +94,18 @@ export function DatapathView({ history, pipelined }: Props) {
     const p = new DOMPoint(cx, cy).matrixTransform(m.inverse())
     return { x: p.x, y: p.y }
   }, [])
+  // factor > 1 zooms out (as the wheel's deltaY); the point under (cx, cy), or the middle, stays put
   const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
-    setVb((v) => {
-      const w = Math.min(VIEW.w * 1.5, Math.max(VIEW.w / 8, v.w * factor))
-      const k = w / v.w
-      const rect = svg.current?.getBoundingClientRect()
-      const p = cx !== undefined && cy !== undefined ? toSvg(cx, cy) : rect ? toSvg(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: v.x + v.w / 2, y: v.y + v.h / 2 }
-      return { x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k, w, h: v.h * k }
-    })
+    const cur = atRef.current
+    const s = Math.min(4, Math.max(0.2, cur.s / factor))
+    const rect = svg.current?.getBoundingClientRect()
+    const p = cx !== undefined && cy !== undefined ? toSvg(cx, cy) : rect ? toSvg(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: cur.x, y: cur.y }
+    setZoom({ x: p.x - ((p.x - cur.x) * cur.s) / s, y: p.y - ((p.y - cur.y) * cur.s) / s, s })
   }, [toSvg])
+  const actualSize = () => {
+    const cur = atRef.current, cx = cur.x + size.w / cur.s / 2, cy = cur.y + size.h / cur.s / 2   // keep the middle in place
+    setZoom({ x: Math.max(0, cx - size.w / 2), y: Math.max(0, cy - size.h / 2), s: 1 })
+  }
   useEffect(() => {
     const el = svg.current
     if (!el) return
@@ -119,8 +144,8 @@ export function DatapathView({ history, pipelined }: Props) {
     if (!gesture.current.moved) svg.current?.setPointerCapture(e.pointerId)
     gesture.current.moved = true
     setHover(null)
-    const scale = svg.current?.getScreenCTM()?.a ?? 1
-    setVb((v) => ({ ...v, x: v.x - dx / scale, y: v.y - dy / scale }))
+    const cur = atRef.current
+    setZoom({ x: cur.x - dx / cur.s, y: cur.y - dy / cur.s, s: cur.s })
   }
   const onPointerUp = (e: React.PointerEvent) => {
     pointers.current.delete(e.pointerId)
@@ -171,7 +196,7 @@ export function DatapathView({ history, pipelined }: Props) {
   return (
     <div className="relative flex h-full min-h-[420px] gap-2">
       <div ref={box} className="relative min-w-0 flex-1 overflow-hidden rounded-md border border-line" style={{ background: 'var(--dp-canvas)' }}>
-        <svg ref={svg} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} className="h-full w-full touch-none select-none" role="img"
+        <svg ref={svg} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMinYMin meet" className="h-full w-full touch-none select-none" role="img"
              aria-label="Pipelined datapath: blocks and wires with this cycle's values"
              onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
              onClick={() => { if (!gesture.current.moved) setSelected(null) }}>
@@ -182,7 +207,7 @@ export function DatapathView({ history, pipelined }: Props) {
           {STAGE_COLUMNS.map((c, i) => {
             const h = frame.headers[c.stage]
             const tone = STAGE_VAR[c.stage]
-            const badge = h.state === 'bubble' ? ['bubble', 'var(--text-secondary)'] : h.state === 'flushed' ? ['flushed', 'var(--tone-red)']
+            const badge = !cycle ? null : h.state === 'bubble' ? ['bubble', 'var(--text-secondary)'] : h.state === 'flushed' ? ['flushed', 'var(--tone-red)']
               : h.state === 'stalled' ? ['stalled', 'var(--text-primary)'] : h.state === 'trap' ? [h.trap ?? 'trap', 'var(--tone-red)'] : null
             return (
               <g key={c.stage} pointerEvents="none">
@@ -191,15 +216,15 @@ export function DatapathView({ history, pipelined }: Props) {
                 <rect x={c.x0 + 4} y={4} width={3} height={Y.headerH - 8} rx={1.5} fill={tone} />
                 <text x={c.x0 + 14} y={20} fontSize={11} fontWeight={600} fill={tone} fontFamily="var(--dp-mono)">{c.stage}</text>
                 <text x={c.x0 + 14 + c.stage.length * 8 + 6} y={20} fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-sans)">{STAGE_NAME[c.stage]}</text>
-                {h.pc !== undefined && <text x={c.x1 - 10} y={20} textAnchor="end" fontSize={9.5} fill="var(--text-secondary)" fontFamily="var(--dp-mono)">{hex(h.pc).replace(/^0x0+(?=.)/, '0x')}</text>}
+                {h.pc !== undefined && <text x={c.x1 - 10} y={20} textAnchor="end" fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)">{hex(h.pc).replace(/^0x0+(?=.)/, '0x')}</text>}
                 <text x={c.x0 + 14} y={35} fontSize={11} fill={h.state === 'flushed' ? 'var(--text-muted)' : 'var(--text-primary)'} fontFamily="var(--dp-mono)"
                       textDecoration={h.state === 'flushed' ? 'line-through' : undefined}>
                   {h.text ? clip(h.text, Math.floor((c.x1 - c.x0 - 90) / 6.6)) : ''}
                 </text>
                 {badge && (
                   <g>
-                    <rect x={c.x1 - 12 - badge[0].length * 6 - 8} y={26} width={badge[0].length * 6 + 8} height={13} rx={3} fill="var(--dp-canvas)" stroke={badge[1]} />
-                    <text x={c.x1 - 12 - (badge[0].length * 6 + 8) / 2} y={35.5} textAnchor="middle" fontSize={8.5} fill={badge[1]} fontFamily="var(--dp-mono)">{badge[0]}</text>
+                    <rect x={c.x1 - 12 - badge[0].length * 6.1 - 8} y={25} width={badge[0].length * 6.1 + 8} height={15} rx={3} fill="var(--dp-canvas)" stroke={badge[1]} />
+                    <text x={c.x1 - 12 - (badge[0].length * 6.1 + 8) / 2} y={36} textAnchor="middle" fontSize={10} fill={badge[1]} fontFamily="var(--dp-mono)">{badge[0]}</text>
                   </g>
                 )}
               </g>
@@ -233,17 +258,17 @@ export function DatapathView({ history, pipelined }: Props) {
           })}
           {CONSTANTS.map((c) => (
             <g key={c.text} pointerEvents="none" opacity={related ? 0.3 : 1}>
-              <rect x={c.x - 7} y={c.y - 7} width={14} height={14} rx={3} fill="var(--bg-elevated)" stroke="var(--border-default)" />
-              <text x={c.x} y={c.y + 3.5} textAnchor="middle" fontSize={9.5} fill="var(--text-secondary)" fontFamily="var(--dp-mono)">{c.text}</text>
+              <rect x={c.x - 8} y={c.y - 8} width={16} height={16} rx={3} fill="var(--bg-elevated)" stroke="var(--border-default)" />
+              <text x={c.x} y={c.y + 3.5} textAnchor="middle" fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)">{c.text}</text>
             </g>
           ))}
           {/* where an active bypass comes from */}
           {BYPASS_LABELS.filter((l) => state(l.wire).emphasis === 'forward' && (!related || related.wires.has(l.wire))).map((l) => {
-            const w = l.text.length * 5.6 + 12
+            const w = l.text.length * 6.1 + 12
             return (
               <g key={l.wire} pointerEvents="none">
-                <rect x={l.x - w / 2} y={l.y - 7} width={w} height={14} rx={7} fill="var(--dp-canvas)" stroke="var(--tone-pink)" />
-                <text x={l.x} y={l.y + 3} textAnchor="middle" fontSize={9} fill="var(--tone-pink)" fontFamily="var(--dp-mono)">{l.text}</text>
+                <rect x={l.x - w / 2} y={l.y - 8} width={w} height={16} rx={8} fill="var(--dp-canvas)" stroke="var(--tone-pink)" />
+                <text x={l.x} y={l.y + 3.5} textAnchor="middle" fontSize={10} fill="var(--tone-pink)" fontFamily="var(--dp-mono)">{l.text}</text>
               </g>
             )
           })}
@@ -255,12 +280,12 @@ export function DatapathView({ history, pipelined }: Props) {
             const text = w.kind === 'ctrl' || (s.text && (w.bits ?? 32) < 32) ? s.text ?? '' : shortHex(s.value ?? 0)
             if (!text) return null
             const [x, y] = labelAnchor(w)
-            const width = text.length * 5.6 + 8
+            const width = text.length * 6.1 + 8
             const color = s.emphasis === 'stall' ? 'var(--text-secondary)' : s.emphasis ? wireStroke(look(w.id)).stroke : STAGE_VAR[w.stage]
             return (
               <g key={`l-${w.id}`} pointerEvents="none">
-                <rect x={x - width / 2} y={y - 15} width={width} height={12} rx={3} fill="var(--dp-canvas)" stroke={color} strokeWidth={0.75} />
-                <text x={x} y={y - 6.5} textAnchor="middle" fontSize={8.5} fill="var(--text-primary)" fontFamily="var(--dp-mono)">{text}</text>
+                <rect x={x - width / 2} y={y - 17} width={width} height={14} rx={3} fill="var(--dp-canvas)" stroke={color} strokeWidth={0.75} />
+                <text x={x} y={y - 6.5} textAnchor="middle" fontSize={10} fill="var(--text-primary)" fontFamily="var(--dp-mono)">{text}</text>
               </g>
             )
           })}
@@ -270,21 +295,26 @@ export function DatapathView({ history, pipelined }: Props) {
         <div className="absolute right-2 bottom-2 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-md border border-line bg-surface/95 p-1 shadow-sm">
           <IconButton icon={ChevronLeft} label="Previous recorded cycle" disabled={idx <= 0} onClick={() => setViewIdx(Math.max(0, idx - 1))} />
           <span className="num min-w-20 shrink-0 px-1 text-center text-xs text-fg-2">
-            {cycle ? <>cycle <span className={historic ? 'text-tamber' : 'text-fg'}>{cycle.cycle.toLocaleString()}</span></> : 'no cycles'}
+            {cycle ? <>cycle <span className={historic ? 'font-semibold text-fg underline decoration-dotted underline-offset-2' : 'text-fg'}>{cycle.cycle.toLocaleString()}</span></> : 'no cycles'}
           </span>
           <IconButton icon={ChevronRight} label="Next recorded cycle" disabled={!historic} onClick={() => setViewIdx(idx + 1 >= history.length - 1 ? null : idx + 1)} />
           {historic && (
-            <button type="button" onClick={() => setViewIdx(null)} title="Back to the newest cycle"
-                    className="flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs text-tamber hover:bg-hover">
-              <ArrowRightToLine className="size-3.5" /> Latest
-            </button>
+            <Tip content="Back to the newest cycle">
+              <button type="button" onClick={() => setViewIdx(null)}
+                      className="flex h-7 shrink-0 items-center gap-1 rounded px-2 text-xs text-fg hover:bg-hover">
+                <ArrowRightToLine className="size-3.5" aria-hidden /> Latest
+              </button>
+            </Tip>
           )}
           <div className="mx-0.5 h-5 w-px shrink-0 bg-line" />
-          <IconButton icon={Maximize} label="Fit" onClick={() => setVb(FIT)} />
+          <IconButton icon={Maximize} label="Fit the whole datapath" onClick={() => setZoom('fit')}
+                      className={zoom === 'fit' ? 'bg-hover text-fg' : undefined} aria-pressed={zoom === 'fit'} />
           <IconButton icon={Minus} label="Zoom out" onClick={() => zoomAt(1.25)} />
-          <button type="button" onClick={() => setVb(FIT)} title="Reset zoom" className="num h-7 w-12 rounded text-2xs text-fg-2 hover:bg-hover">
-            {Math.round((VIEW.w / vb.w) * 100)}%
-          </button>
+          <Tip content="Actual size: 100% draws labels at their designed size">
+            <button type="button" onClick={actualSize} className="num h-7 w-12 rounded text-2xs text-fg-2 hover:bg-hover">
+              {Math.round(at.s * 100)}%
+            </button>
+          </Tip>
           <IconButton icon={Plus} label="Zoom in" onClick={() => zoomAt(0.8)} />
           <div className="mx-0.5 h-5 w-px bg-line" />
           <IconButton icon={Tags} label={labels ? 'Hide wire values' : 'Show wire values'} onClick={() => setLabels(!labels)}
@@ -294,7 +324,11 @@ export function DatapathView({ history, pipelined }: Props) {
         </div>
 
         <Legend />
-        {!cycle && <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-xs text-fg-2">Step (F10) to see data flow through the datapath.</p>}
+        {!cycle && (
+          <p className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-lg border border-line bg-canvas/90 px-3.5 py-2 text-xs whitespace-nowrap text-fg">
+            Step (F10) to see data flow through the datapath.
+          </p>
+        )}
         {hover && <Tooltip target={hover} frame={frame} x={hover.x} y={hover.y} boxW={box.current?.clientWidth ?? 0} />}
       </div>
 

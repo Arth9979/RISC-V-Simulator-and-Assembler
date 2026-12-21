@@ -95,16 +95,16 @@ const stroke = (active: boolean, selected?: boolean, stage?: StageName) =>
   selected ? 'var(--accent-focus)' : active && stage ? `color-mix(in srgb, ${STAGE_VAR[stage]} 55%, var(--border-default))` : 'var(--border-default)'
 
 /** Lines of live values, centred at (cx, y0) downwards; pills get a tinted outline. */
-function Inner({ lines, cx, y0, step = 13 }: { lines: NonNullable<BlockProps['inner']>; cx: number; y0: number; step?: number }) {
+function Inner({ lines, cx, y0, step = 15 }: { lines: NonNullable<BlockProps['inner']>; cx: number; y0: number; step?: number }) {
   return (
     <g pointerEvents="none">
       {lines.map((l, i) => {
         const y = y0 + i * step
-        const w = l.text.length * 5.8 + 10
+        const w = l.text.length * 6.1 + 10
         return (
           <g key={i}>
-            {l.pill && <rect x={cx - w / 2} y={y - 9} width={w} height={12} rx={3} fill="var(--dp-canvas)" stroke={l.color ?? 'var(--border-default)'} strokeWidth={0.75} />}
-            <text x={cx} y={y} textAnchor="middle" fontSize={9.5} fill={l.color ?? 'var(--text-secondary)'} fontFamily="var(--dp-mono)">{l.text}</text>
+            {l.pill && <rect x={cx - w / 2} y={y - 10.5} width={w} height={14} rx={3} fill="var(--dp-canvas)" stroke={l.color ?? 'var(--border-default)'} strokeWidth={0.75} />}
+            <text x={cx} y={y} textAnchor="middle" fontSize={10} fill={l.color ?? 'var(--text-secondary)'} fontFamily="var(--dp-mono)">{l.text}</text>
           </g>
         )
       })}
@@ -125,9 +125,9 @@ export function BlockShape({ b, active, dim, selected, select, op, inner = [], h
       body = (
         <>
           <path d={`M${x},${y} L${x + w},${y + 8} L${x + w},${y + h - 8} L${x},${y + h} Z`} strokeLinejoin="round" {...common} />
-          {Array.from({ length: n }, (_, i) => label(String(i), x + 6, muxInputY(b, i) + 3, 8, 'var(--text-secondary)'))}
+          {Array.from({ length: n }, (_, i) => label(String(i), x + 7, muxInputY(b, i) + 3.5, 10, 'var(--text-secondary)'))}
           {b.tag && (
-            <text x={x + w / 2} y={b.tagBelow ? y + h + 11 : y - 4} textAnchor="middle" fontSize={9} fill={active ? 'var(--text-primary)' : 'var(--text-secondary)'} fontFamily="var(--dp-mono)"
+            <text x={x + w / 2} y={b.tagBelow ? y + h + 12 : y - 4} textAnchor="middle" fontSize={10} fill={active ? 'var(--text-primary)' : 'var(--text-secondary)'} fontFamily="var(--dp-mono)"
                   stroke="var(--dp-canvas)" strokeWidth={3} paintOrder="stroke" pointerEvents="none">{b.tag}</text>
           )}
           {select !== undefined && active && (
@@ -146,8 +146,8 @@ export function BlockShape({ b, active, dim, selected, select, op, inner = [], h
           <path d={`M${x},${y} L${x + w},${y + h * 0.28} L${x + w},${y + h * 0.72} L${x},${y + h} L${x},${y + h * 0.58} L${x + notch},${y + h / 2} L${x},${y + h * 0.42} Z`}
                 strokeLinejoin="round" {...common} />
           {b.kind === 'alu'
-            ? <>{label('ALU', x + w / 2 + 6, y + h / 2 - 14, 9, 'var(--text-secondary)')}{label(op ?? '', x + w / 2 + 6, y + h / 2 + 2, 11, active ? 'var(--text-primary)' : 'var(--text-secondary)')}
-                {inner[0] && label(inner[0].text, x + w / 2 + 6, y + h / 2 + 16, 8.5, 'var(--text-secondary)')}</>
+            ? <>{label('ALU', x + w / 2 + 6, y + h / 2 - 15, 10, 'var(--text-secondary)')}{label(op ?? '', x + w / 2 + 6, y + h / 2 + 2, 11, active ? 'var(--text-primary)' : 'var(--text-secondary)')}
+                {inner[0] && label(inner[0].text, x + w / 2 + 6, y + h / 2 + 17, 10, 'var(--text-secondary)')}</>
             : label('+', x + w / 2 + 4, y + h / 2 + 4, 13, 'var(--text-secondary)')}
         </>
       )
@@ -159,11 +159,11 @@ export function BlockShape({ b, active, dim, selected, select, op, inner = [], h
           <rect x={x} y={y} width={w} height={h} rx={4} {...common} />
           <path d={`M${x + 1},${y + 22} H${x + w - 1}`} stroke="var(--border-subtle)" pointerEvents="none" />
           <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={21} rx={3.5} fill="var(--bg-elevated)" pointerEvents="none" />
-          <text x={x + w / 2} y={y + 15} textAnchor="middle" fontSize={10.5} fill="var(--text-primary)" fontFamily="var(--dp-sans)" pointerEvents="none">{b.name}</text>
+          <text x={x + w / 2} y={y + 15.5} textAnchor="middle" fontSize={12} fontWeight={500} fill="var(--text-primary)" fontFamily="var(--dp-sans)" pointerEvents="none">{b.name}</text>
           {b.pins?.map((p) => (
-            <text key={p.label} x={p.x} y={p.y} textAnchor={p.anchor ?? 'start'} fontSize={9.5} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">{p.label}</text>
+            <text key={p.label} x={p.x} y={p.y} textAnchor={p.anchor ?? 'start'} fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">{p.label}</text>
           ))}
-          <Inner lines={inner} cx={x + w / 2} y0={y + h / 2 - ((inner.length - 1) * 13) / 2 + 10} />
+          <Inner lines={inner} cx={x + w / 2} y0={y + h / 2 - ((inner.length - 1) * 15) / 2 + 10} />
         </>
       )
       break
@@ -171,7 +171,7 @@ export function BlockShape({ b, active, dim, selected, select, op, inner = [], h
       body = (
         <>
           <rect x={x} y={y} width={w} height={h} rx={6} {...common} strokeDasharray="4 2" />
-          <text x={x + w / 2} y={y + h / 2 + 4} textAnchor="middle" fontSize={10.5} fill={active ? 'var(--text-primary)' : 'var(--text-secondary)'}
+          <text x={x + w / 2} y={y + h / 2 + 4} textAnchor="middle" fontSize={12} fontWeight={500} fill={active ? 'var(--text-primary)' : 'var(--text-secondary)'}
                 fontFamily="var(--dp-sans)" pointerEvents="none">{b.label ?? b.name}</text>
         </>
       )
@@ -181,8 +181,8 @@ export function BlockShape({ b, active, dim, selected, select, op, inner = [], h
         <>
           <rect x={x} y={y} width={w} height={h} rx={3} {...common} fill="var(--bg-elevated)" />
           <path d={`M${x + w / 2 - 6},${y + h} L${x + w / 2},${y + h - 7} L${x + w / 2 + 6},${y + h}`} fill="none" stroke="var(--text-muted)" pointerEvents="none" />
-          {inner.length ? <>{label(b.name, x + w / 2, y + 18, 11, 'var(--text-primary)')}{label(inner[0].text, x + w / 2, y + 33, 8.5, inner[0].color ?? 'var(--text-secondary)')}</>
-            : label(b.name, x + w / 2, y + h / 2 + 3, 11, 'var(--text-primary)')}
+          {inner.length ? <>{label(b.name, x + w / 2, y + 18, 12, 'var(--text-primary)')}{label(inner[0].text, x + w / 2, y + 34, 10, inner[0].color ?? 'var(--text-secondary)')}</>
+            : label(b.name, x + w / 2, y + h / 2 + 4, 12, 'var(--text-primary)')}
         </>
       )
       break
@@ -196,6 +196,7 @@ export function PillarShape({ x, top, bottom, width, stage, name, slots, hold, f
 }) {
   const outline = flush ? 'var(--tone-red)' : hold ? 'var(--text-secondary)' : selected ? 'var(--accent-focus)' : 'var(--border-strong)'
   const tag = flush ? 'FLUSH' : hold ? 'HOLD' : bubble ? 'bubble' : null
+  const tagW = Math.max(width - 4, (tag?.length ?? 0) * 6.1 + 6)   // may be wider than the register
   const ys = slots.map((s) => s[1])
   return (
     <g opacity={dim ? 0.3 : 1} className="cursor-pointer" {...handlers} aria-label={`${name} pipeline register`}>
@@ -207,13 +208,13 @@ export function PillarShape({ x, top, bottom, width, stage, name, slots, hold, f
         return <path key={y} d={`M${x + 1},${mid} H${x + width - 1}`} stroke="var(--border-default)" strokeOpacity={0.7} pointerEvents="none" />
       })}
       {slots.map(([label, y]) => (
-        <text key={label} x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={7.5} fill={'var(--text-secondary)'} fontFamily="var(--dp-mono)" pointerEvents="none">{label}</text>
+        <text key={label} x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={10} fill={'var(--text-secondary)'} fontFamily="var(--dp-mono)" pointerEvents="none">{label}</text>
       ))}
       <text x={x + width / 2} y={top - 6} textAnchor="middle" fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-mono)" pointerEvents="none">{name}</text>
       {tag && (
         <g pointerEvents="none">
-          <rect x={x + 2} y={bottom - 17} width={width - 4} height={13} rx={2} fill="var(--dp-canvas)" stroke={flush ? 'var(--tone-red)' : hold ? 'var(--text-secondary)' : 'var(--border-default)'} />
-          <text x={x + width / 2} y={bottom - 7.5} textAnchor="middle" fontSize={8} fill={flush ? 'var(--tone-red)' : hold ? 'var(--text-primary)' : 'var(--text-secondary)'} fontFamily="var(--dp-mono)">{tag}</text>
+          <rect x={x + width / 2 - tagW / 2} y={bottom - 19} width={tagW} height={15} rx={2} fill="var(--dp-canvas)" stroke={flush ? 'var(--tone-red)' : hold ? 'var(--text-secondary)' : 'var(--border-default)'} />
+          <text x={x + width / 2} y={bottom - 8} textAnchor="middle" fontSize={10} fill={flush ? 'var(--tone-red)' : hold ? 'var(--text-primary)' : 'var(--text-secondary)'} fontFamily="var(--dp-mono)">{tag}</text>
         </g>
       )}
     </g>

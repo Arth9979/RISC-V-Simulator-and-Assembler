@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  BookOpen, Check, ChevronsRight, Code2, Copy, Download, FastForward, FilePlus2, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen,
+  BookOpen, Check, Code2, Copy, Download, FastForward, FilePlus2, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen,
   PanelRight, Pause, Play, Plus, RotateCcw, Settings, Share2, StepForward, Sun, Terminal, X,
 } from 'lucide-react'
 import { Editor, type EditorApi } from './editor/Editor'
@@ -23,7 +23,7 @@ import { AnalyticsView } from './views/AnalyticsView'
 import { EventsView } from './views/EventsView'
 import { SettingsDrawer } from './views/SettingsDrawer'
 import { RegistersPanel } from './views/RegistersPanel'
-import { Button, cn, IconButton, Kbd, Modal, Pill, Tip, TooltipProvider } from './ui/primitives'
+import { Button, cn, IconButton, Kbd, Modal, Pill, StatusPill, Tip, TooltipProvider } from './ui/primitives'
 import { pidTone, TONE } from './ui/semantics'
 import { Split } from './ui/Split'
 import { COMPACT, useMedia } from './ui/useMedia'
@@ -562,13 +562,14 @@ export default function App() {
     ? <ProcessPicker procs={procs} value={viewPid} running={runningPid} onChange={setViewPid} />
     : undefined
 
-  const statusPill = busy === 'running' ? <Pill tone="blue">Running · {progress.toLocaleString()}</Pill>
-    : busy === 'animating' ? <Pill tone="blue">Animating</Pill>
-    : !loaded ? (diagnostics.length ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill> : <Pill>Ready</Pill>)
-    : status === 'finished' ? <Pill tone="green">Finished</Pill>
-    : status === 'breakpoint' ? <Pill tone="amber">Breakpoint{multi ? ` · P${lastCycle?.pid ?? runningPid}` : ''}</Pill>
-    : status === 'cycle-limit' ? <Pill tone="red">Cycle limit</Pill>
-    : <Pill>Paused</Pill>
+  // dot: grey ready · green running · amber paused (also at a breakpoint) · muted finished · red errors
+  const statusPill = busy === 'running' ? <StatusPill state="running">Running · {progress.toLocaleString()}</StatusPill>
+    : busy === 'animating' ? <StatusPill state="running">Animating</StatusPill>
+    : !loaded ? (diagnostics.length ? <StatusPill state="error">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</StatusPill> : <StatusPill state="ready">Ready</StatusPill>)
+    : status === 'finished' ? <StatusPill state="done">Finished</StatusPill>
+    : status === 'breakpoint' ? <StatusPill state="paused">Breakpoint{multi ? ` · P${lastCycle?.pid ?? runningPid}` : ''}</StatusPill>
+    : status === 'cycle-limit' ? <StatusPill state="error">Cycle limit</StatusPill>
+    : <StatusPill state="paused">Paused</StatusPill>
 
   // Tab markers with one meaning each. A dot: this view has something new this cycle (absolutely placed,
   // so tabs never move). Events: how many were logged since the Events view was last open.
@@ -632,7 +633,7 @@ export default function App() {
       </div>
       {sidebar === 'code' && tabs}
       <div className={cn('min-h-0 flex-1', sidebar !== 'code' && 'hidden')}>
-        <Editor docId={file.id} value={file.source} onChange={(v) => updateFile(file.id, { source: v })} diagnostics={diagnostics} stageLines={stageLines}
+        <Editor docId={file.id} value={file.source} onChange={(v) => updateFile(file.id, { source: v })} diagnostics={diagnostics} stageLines={stageLines} cycle={lastCycle?.cycle}
                 breakpoints={file.breakpoints} onBreakpoints={(b) => updateFile(file.id, { breakpoints: b })} apiRef={editorApi} />
       </div>
       {sidebar === 'output' && <Output procs={procs} />}
@@ -763,28 +764,33 @@ export default function App() {
           </div>
           <div className="hidden h-5 w-px bg-line md:block" aria-hidden />
           <div className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto border-t border-line-subtle px-3 pt-1.5 md:order-none md:mx-0 md:w-auto md:overflow-visible md:border-0 md:p-0">
+            {/* [Reset] | [Step ×10] | [Animate · Speed] | [Run]: each control keeps its place while running */}
             <Tip content={<>Assemble and restart <Kbd>Shift+F5</Kbd></>}><Button icon={RotateCcw} onClick={reset} disabled={busy !== 'idle'}>Reset</Button></Tip>
-            <Tip content={<>One clock cycle <Kbd>F10</Kbd></>}><Button icon={StepForward} onClick={() => step(1)} disabled={!canStep}>Step</Button></Tip>
-            <Tip content={<>Ten clock cycles <Kbd>Shift+F10</Kbd></>}><Button icon={ChevronsRight} onClick={() => step(10)} disabled={!canStep}>10</Button></Tip>
-            {busy === 'idle' ? (
-              <>
-                <Tip content={<>Step automatically <Kbd>F6</Kbd></>}><Button icon={Play} onClick={animate} disabled={!canStep}>Animate</Button></Tip>
-                <Tip content={<>Run to the end or the next breakpoint <Kbd>F5</Kbd></>}><Button variant="primary" icon={FastForward} onClick={run} disabled={!canStep}>Run</Button></Tip>
-              </>
-            ) : (
-              <Tip content={<>Pause <Kbd>Esc</Kbd></>}><Button variant="primary" icon={Pause} onClick={pause}>Pause</Button></Tip>
-            )}
+            <ToolbarDivider />
+            <div className="flex shrink-0" role="group" aria-label="Step">
+              <Tip content={<>One clock cycle <Kbd>F10</Kbd></>}><Button joined="left" icon={StepForward} onClick={() => step(1)} disabled={!canStep}>Step</Button></Tip>
+              <Tip content={<>Step 10 cycles <Kbd>Shift+F10</Kbd></>}><Button joined="right" onClick={() => step(10)} disabled={!canStep} aria-label="Step 10 cycles">×10</Button></Tip>
+            </div>
+            <ToolbarDivider />
+            {busy === 'animating'
+              ? <Tip content={<>Stop animating <Kbd>F6</Kbd></>}><Button icon={Pause} onClick={pause}>Pause</Button></Tip>
+              : <Tip content={<>Step automatically <Kbd>F6</Kbd></>}><Button icon={Play} onClick={animate} disabled={!canStep}>Animate</Button></Tip>}
             <Tip content="Animation speed: cycles per second while animating">
-            <label className="ml-2 hidden items-center gap-2 text-2xs text-fg-2 lg:flex">
-              <input type="range" min={1} max={60} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}
-                     className="w-20 accent-[var(--accent-focus)]" aria-label="Animation speed" />
-              <span className="num w-8">{speed}/s</span>
-            </label>
+              <label className="ml-1 hidden items-center gap-1.5 text-2xs text-fg-2 lg:flex">
+                <span>Speed</span>
+                <input type="range" min={1} max={60} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}
+                       className="w-20 accent-[var(--accent-focus)]" aria-label="Animation speed" />
+                <span className="num w-8">{speed}/s</span>
+              </label>
             </Tip>
+            <ToolbarDivider />
+            {busy === 'running'
+              ? <Tip content={<>Pause <Kbd>Esc</Kbd></>}><Button variant="primary" icon={Pause} onClick={pause}>Pause</Button></Tip>
+              : <Tip content={<>Run to the end or the next breakpoint <Kbd>F5</Kbd></>}><Button variant="primary" icon={FastForward} onClick={run} disabled={!canStep}>Run</Button></Tip>}
           </div>
           <div className="ml-auto flex items-center gap-1 md:gap-3">
             {statusPill}
-            <div className="num hidden items-center gap-1.5 text-xs text-fg-2 sm:flex">
+            <div className="num hidden shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-2 sm:flex">
               <Tip content="Change in Settings">
                 <button type="button" onClick={() => openSettings('cpu')}
                         className="-mx-1 rounded px-1 py-0.5 transition-colors hover:bg-hover hover:text-fg">{pipelined ? '5-stage' : 'single-cycle'}</button>
@@ -1019,6 +1025,10 @@ function ShareDialog({ open, onOpenChange, files, active, options, page }:
       </p>
     </Modal>
   )
+}
+
+function ToolbarDivider() {
+  return <div className="mx-1 h-5 w-px shrink-0 bg-line" aria-hidden />
 }
 
 function ConfigChip({ children }: { children: ReactNode }) {

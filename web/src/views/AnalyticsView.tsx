@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { BarChart3, GitBranch } from 'lucide-react'
-import { cn, EmptyState, Kpi, Pill, Section, td, th } from '../ui/primitives'
-import { TONE, type Tone } from '../ui/semantics'
-import { shortHex } from '../format'
+import { cn, EmptyState, Kpi, Pill, Section, Segmented, td, th } from '../ui/primitives'
+import { rateTone, TONE, type Tone } from '../ui/semantics'
+import { plural, shortHex } from '../format'
 import { Split } from '../ui/Split'
 import type { Cycle, MachineState, PredictorState } from '../sim/types'
 
@@ -25,8 +26,8 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
       <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         <Kpi label="Cycles" value={fmt(s.cycles)} />
         <Kpi label="Instructions retired" value={fmt(s.instructions)} />
-        <Kpi label="CPI" value={s.instructions ? s.cpi.toFixed(3) : '–'} sub="cycles / instruction" />
-        <Kpi label="IPC" value={s.cycles && s.instructions ? (s.instructions / s.cycles).toFixed(3) : '–'} sub="instructions / cycle" />
+        <Kpi label="CPI" value={s.instructions ? s.cpi.toFixed(2) : '–'} sub="cycles / instruction" />
+        <Kpi label="IPC" value={s.cycles && s.instructions ? (s.instructions / s.cycles).toFixed(2) : '–'} sub="instructions / cycle" />
         <Kpi label="Stall cycles" value={fmt(stalls)} sub={`${pct(stalls, s.cycles)} of all cycles`} />
       </div>
       <div className="md:min-h-0 md:flex-1">
@@ -46,14 +47,15 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
 
 function Mix({ state }: { state: MachineState }) {
   const s = state.stats
-  const mix: { label: string; value: number; tone: Tone }[] = [
-    { label: 'ALU', value: s.alu, tone: 'blue' },
-    { label: 'Multiply / divide', value: s.mulDiv, tone: 'purple' },
-    { label: 'Loads', value: s.loads, tone: 'teal' },
-    { label: 'Stores', value: s.stores, tone: 'green' },
-    { label: 'Branches', value: s.branches, tone: 'amber' },
-    { label: 'Jumps', value: s.jumps, tone: 'red' },
-    { label: 'System (ecall, ebreak)', value: s.system, tone: 'slate' },
+  // its own categorical palette (--cat-n): the tones mean pipeline stages and outcomes elsewhere
+  const mix: { label: string; value: number; color: string }[] = [
+    { label: 'ALU', value: s.alu, color: 'var(--cat-1)' },
+    { label: 'Multiply / divide', value: s.mulDiv, color: 'var(--cat-2)' },
+    { label: 'Loads', value: s.loads, color: 'var(--cat-3)' },
+    { label: 'Stores', value: s.stores, color: 'var(--cat-4)' },
+    { label: 'Branches', value: s.branches, color: 'var(--cat-5)' },
+    { label: 'Jumps', value: s.jumps, color: 'var(--cat-6)' },
+    { label: 'System (ecall, ebreak)', value: s.system, color: 'var(--cat-7)' },
   ]
   return (
     <Section title="Instruction mix" className="shrink-0" bodyClassName="overflow-visible">
@@ -61,7 +63,7 @@ function Mix({ state }: { state: MachineState }) {
         <div className="flex h-2 gap-px overflow-hidden rounded-[2px] bg-canvas" role="img"
              aria-label={mix.map((m) => `${m.label} ${pct(m.value, s.instructions)}`).join(', ')}>
           {mix.filter((m) => m.value > 0).map((m) => (
-            <div key={m.label} className={TONE[m.tone].bar} style={{ width: `${(100 * m.value) / Math.max(s.instructions, 1)}%` }} />
+            <div key={m.label} style={{ background: m.color, width: `${(100 * m.value) / Math.max(s.instructions, 1)}%` }} />
           ))}
         </div>
         <table className="mt-2 w-full">
@@ -70,7 +72,7 @@ function Mix({ state }: { state: MachineState }) {
               <tr key={m.label}>
                 <td className={cn(td, 'pl-0')}>
                   <span className="inline-flex items-center gap-2">
-                    <span className={cn('size-2 rounded-[2px]', TONE[m.tone].bar)} aria-hidden />
+                    <span className="size-2 rounded-[2px]" style={{ background: m.color }} aria-hidden />
                     <span className={m.value ? 'text-fg' : 'text-fg-2'}>{m.label}</span>
                   </span>
                 </td>
@@ -94,7 +96,7 @@ function Hazards({ state, pipelined, forwarding }: { state: MachineState; pipeli
           <tbody>
             <Row label="Load-use stalls" value={s.loadUseStalls} hint={forwarding ? 'cycles waiting for a load result' : 'n/a without forwarding'} tone="slate" />
             <Row label="Data hazard stalls" value={s.rawStalls} hint={forwarding ? 'only without forwarding' : 'cycles waiting for write-back'} tone="slate" />
-            <Row label="Branch mispredictions" value={s.mispredictions} hint={`${pct(s.mispredictions, s.branches + s.jumps)} of branches and jumps`} tone="red" />
+            <Row label="Branch mispredictions" value={s.mispredictions} hint={s.branches + s.jumps ? `${pct(s.mispredictions, s.branches + s.jumps)} of branches and jumps` : undefined} tone="red" />
             <Row label="Flushed cycles" value={s.controlStallCycles} hint="2 per misprediction" tone="red" />
             <Row label="Forward EX/MEM → EX" value={s.forwardExMem} tone="pink" />
             <Row label="Forward MEM/WB → EX" value={s.forwardMemWbEx} tone="pink" />
@@ -129,10 +131,10 @@ function VmSummary({ state }: { state: MachineState }) {
     <Section title="Virtual memory" className="shrink-0" bodyClassName="overflow-visible">
       <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
         <Kpi label="Accesses" value={fmt(v.accesses)} />
-        <Kpi label="TLB hit rate" value={pct(v.tlbHits, v.tlbHits + v.tlbMisses)} sub={`${fmt(v.tlbHits)} hits · ${fmt(v.tlbMisses)} misses`} tone="green" />
-        <Kpi label="Page faults" value={fmt(v.pageFaults)} sub={`${pct(v.pageFaults, v.accesses, 2)} of accesses`} tone={v.pageFaults ? 'red' : undefined} />
+        <Kpi label="TLB hit rate" value={pct(v.tlbHits, v.tlbHits + v.tlbMisses)} sub={`${plural(v.tlbHits, 'hit')} · ${plural(v.tlbMisses, 'miss', 'misses')}`} tone={rateTone(v.tlbHits, v.tlbHits + v.tlbMisses)} />
+        <Kpi label="Page faults" value={fmt(v.pageFaults)} sub={`${pct(v.pageFaults, v.accesses, 2)} of accesses`} />
         <Kpi label="Evictions" value={fmt(v.evictions)} />
-        <Kpi label="Dirty write-backs" value={fmt(v.writebacks)} tone={v.writebacks ? 'amber' : undefined} />
+        <Kpi label="Dirty write-backs" value={fmt(v.writebacks)} />
         <Kpi label="VM stall cycles" value={fmt(state.stats.vmStallCycles)} sub={`${pct(state.stats.vmStallCycles, state.stats.cycles)} of cycles`} />
       </div>
     </Section>
@@ -147,10 +149,10 @@ function CacheSummary({ state }: { state: MachineState }) {
       <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
         {rows.map(([name, v]) => (
           <Kpi key={name} label={`${name} hit rate`} value={pct(v!.stats.hits, v!.stats.accesses)}
-               sub={`${fmt(v!.stats.hits)} hits · ${fmt(v!.stats.misses)} misses`} tone="green" />
+               sub={`${plural(v!.stats.hits, 'hit')} · ${plural(v!.stats.misses, 'miss', 'misses')}`} tone={rateTone(v!.stats.hits, v!.stats.accesses)} />
         ))}
         {c.dcache && <Kpi label="D-cache write-backs" value={fmt(c.dcache.stats.writebacks + c.dcache.stats.memoryWrites)}
-                          sub={c.dcache.stats.memoryWrites ? 'write-through stores' : 'dirty blocks evicted'} tone={c.dcache.stats.writebacks ? 'amber' : undefined} />}
+                          sub={c.dcache.stats.memoryWrites ? 'write-through stores' : 'dirty blocks evicted'} />}
         <Kpi label="Cache stall cycles" value={fmt(state.stats.cacheStallCycles)} sub={`${pct(state.stats.cacheStallCycles, state.stats.cycles)} of cycles`} />
       </div>
     </Section>
@@ -169,6 +171,7 @@ const MODE: Record<string, string> = { '2bit': '2-bit BTB', '1bit': '1-bit BTB',
 const PHT_CLASS = ['bg-hover', 'bg-line', 'bg-tgreen/45', 'bg-tgreen']
 
 function Predictor({ predictor, state, cycle, pipelined }: { predictor: PredictorState | null; state: MachineState; cycle: Cycle | null; pipelined: boolean }) {
+  const [showAll, setShowAll] = useState(false)
   if (!pipelined || !predictor)
     return (
       <Section title="Branch predictor" className="h-full">
@@ -185,6 +188,7 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
   const used = predictor.entries.filter((e) => e.valid).length
   const active = cycle?.bp
   const hasTable = predictor.kind !== 'static'
+  const shown = predictor.entries.map((e, i) => ({ e, i })).filter(({ e, i }) => showAll || e.valid || active?.index === i)
   return (
     <Section title="Branch predictor" className="h-full" bodyClassName="flex flex-col"
              actions={<span className="flex gap-1.5">
@@ -193,6 +197,8 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
              </span>}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-3 py-2">
         {hasTable && <span className="num text-xs text-fg-2">BTB {predictor.entries.length} entries · {used} used</span>}
+        {hasTable && <Segmented label="BTB entries shown" value={showAll ? 'all' : 'used'} onChange={(v) => setShowAll(v === 'all')}
+                                options={[{ value: 'used', label: 'Used only' }, { value: 'all', label: 'All' }]} />}
         <div className="flex min-w-56 flex-1 items-center gap-2.5">
           <span className="text-2xs text-fg-2">Accuracy</span>
           <div className="flex h-1.5 max-w-40 flex-1 gap-px overflow-hidden rounded-full bg-canvas">
@@ -227,7 +233,7 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
               </tr>
             </thead>
             <tbody>
-              {predictor.entries.map((e, i) => {
+              {shown.map(({ e, i }) => {
                 const isActive = active?.index === i
                 const outcome = !isActive ? null
                   : active!.mispredicted ? { tone: 'red' as const, text: 'MISPREDICT' }
@@ -254,6 +260,9 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
                   </tr>
                 )
               })}
+              {shown.length === 0 && (
+                <tr><td colSpan={6} className={cn(td, 'text-fg-2')}>No entries yet: the BTB fills as branches and jumps execute.</td></tr>
+              )}
             </tbody>
           </table>
         )}

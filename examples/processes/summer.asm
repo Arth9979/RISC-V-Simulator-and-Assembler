@@ -1,4 +1,5 @@
-# Process B: the same virtual addresses as process A, but its own pages. Sums 1..200 (20100).
+# Process B: the same virtual addresses as process A, but its own pages.
+# Sums 1..200 (20100).
 .data
 value:  .word 0
 .text

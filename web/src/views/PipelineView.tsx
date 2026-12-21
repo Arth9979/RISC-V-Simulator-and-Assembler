@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowRightToLine, Cpu } from 'lucide-react'
+import { ArrowRightToLine, ChartGantt, Cpu } from 'lucide-react'
 import { ABI, shortHex } from '../format'
 import { STAGES, type Cycle, type StageName } from '../sim/types'
 import { Button, cn, EmptyState, Pill, Section } from '../ui/primitives'
@@ -33,7 +33,7 @@ export function PipelineView({ cycle, history, singleCycle }: Props) {
   )
   const diagram = (
     <Section title="Timing diagram" className="h-full" bodyClassName="overflow-hidden"
-             actions={<span className="num text-2xs text-fg-2">{history.length.toLocaleString()} cycles recorded · scroll for earlier ones</span>}>
+             actions={history.length > 0 && <span className="num text-2xs text-fg-2">{history.length.toLocaleString()} cycle{history.length > 1 ? 's' : ''} recorded · scroll for earlier ones</span>}>
       <Diagram history={history} labelWidth={compact ? 140 : undefined} />
     </Section>
   )
@@ -200,7 +200,7 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
   }
 
   if (history.length < 1)
-    return <p className="p-3 text-xs text-fg-2">Step or run the program to record cycles. Scroll left to see earlier ones.</p>
+    return <EmptyState icon={ChartGantt} title="No cycles yet">Step (F10) or Run (F5) to record.</EmptyState>
 
   const width = labelWidth + history.length * COL_W
   return (

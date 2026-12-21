@@ -1,4 +1,5 @@
-# CPU-bound process: adds up 1 .. 2000 the slow way and exits with the low 11 bits of the sum (104).
+# CPU-bound process: adds up 1 .. 2000 the slow way
+# and exits with the low 11 bits of the sum (104).
 # It never sleeps, so the scheduler is the only thing that takes the CPU away from it.
 .text
         li   t0, 0              # sum

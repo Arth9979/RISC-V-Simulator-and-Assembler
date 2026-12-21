@@ -1,7 +1,9 @@
-# Cache locality: sums a 16x16 matrix of words twice, row by row and then column by column.
-# Row order uses every word of a 16-byte block before moving on (1 miss per 4 loads); column order
-# jumps 64 bytes each time: a 256-byte cache holds only 4 rows, so every load misses. Watch the Cache page,
-# then try a 1 KiB data cache in Settings: the whole matrix fits and the column loop hits too.
+# Cache locality: sums a 16x16 matrix of words twice,
+# row by row and then column by column.
+# Row order uses every word of a 16-byte block before moving on (1 miss per 4 loads);
+# column order jumps 64 bytes each time: a 256-byte cache holds only 4 rows,
+# so every load misses. Watch the Cache page, then try a 1 KiB data cache
+# in Settings: the whole matrix fits and the column loop hits too.
 .data
 matrix: .space 1024             # 16 rows x 16 words
 .text

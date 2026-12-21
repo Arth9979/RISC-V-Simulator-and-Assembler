@@ -1,6 +1,6 @@
 // Assembly editor: CodeMirror 6 with RISC-V highlighting, assembler diagnostics, and markers for the
 // source lines of the instructions currently in the pipeline.
-import { useEffect, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
 import {
   Decoration,
@@ -19,6 +19,8 @@ import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/
 import { lintGutter, setDiagnostics, type Diagnostic as CmDiagnostic } from '@codemirror/lint'
 import { tags } from '@lezer/highlight'
 import type { Diagnostic, StageName } from '../sim/types'
+import { cn, Tip } from '../ui/primitives'
+import { STAGE_TONE, TONE } from '../ui/semantics'
 
 const REGISTER = /^(x([12]?\d|3[01])|zero|ra|sp|gp|tp|fp|t[0-6]|s([0-9]|1[01])|a[0-7])$/
 
@@ -63,7 +65,9 @@ const highlight = HighlightStyle.define([
   { tag: tags.operator, color: 'var(--syntax-directive)' },
 ])
 
-// ---- pipeline stage markers: line number (1-based) -> stages holding an instruction from that line
+// ---- pipeline stage markers: line number (1-based) -> stages holding an instruction from that line.
+// The line gets a tint and a bar here; the stage names are drawn by Editor as an overlay pinned to the right
+// edge of the visible editor (a tag inside the line would sit past the end of the longest line, out of view).
 const setStageLines = StateEffect.define<Map<number, StageName[]>>()
 const stageField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -78,7 +82,7 @@ const stageField = StateField.define<DecorationSet>({
         const stages = e.value.get(n)!
         const line = tr.state.doc.line(n)
         b.add(line.from, line.from, Decoration.line({
-          attributes: { class: `cm-stage cm-stage-${stages[stages.length - 1]}`, 'data-stages': stages.join(' ') },
+          attributes: { class: `cm-stage cm-stage-${stages[stages.length - 1]}` },
         }))
       }
       deco = b.finish()
@@ -144,13 +148,39 @@ interface Props {
   onChange: (value: string) => void
   diagnostics: Diagnostic[]
   stageLines: Map<number, StageName[]>
+  cycle?: number                              // for the stage tags' tooltips
   breakpoints: number[]                       // initial line numbers; later changes come from the editor
   onBreakpoints: (lines: number[]) => void
   apiRef?: RefObject<EditorApi | null>
 }
 
-export function Editor({ docId, value, onChange, diagnostics, stageLines, breakpoints, onBreakpoints, apiRef }: Props) {
+interface StageTag { line: number; stages: StageName[]; top: number; height: number }
+
+export function Editor({ docId, value, onChange, diagnostics, stageLines, cycle, breakpoints, onBreakpoints, apiRef }: Props) {
   const host = useRef<HTMLDivElement>(null)
+  const stageLinesRef = useRef(stageLines)
+  stageLinesRef.current = stageLines
+  const [tags, setTags] = useState<StageTag[]>([])
+  const [tagRight, setTagRight] = useState(6)
+  const frame = useRef(0)
+  // where each marked line is on screen now (after scrolling, edits or resizing)
+  const placeTags = useCallback(() => {
+    cancelAnimationFrame(frame.current)
+    frame.current = requestAnimationFrame(() => {
+      const v = view.current, h = host.current
+      if (!v || !h) return
+      const origin = h.getBoundingClientRect().top
+      const out: StageTag[] = []
+      for (const [n, stages] of stageLinesRef.current) {
+        if (n < 1 || n > v.state.doc.lines) continue
+        const block = v.lineBlockAt(v.state.doc.line(n).from)
+        out.push({ line: n, stages, top: block.top + v.documentTop - origin, height: block.height })
+      }
+      setTags(out)
+      setTagRight(v.scrollDOM.offsetWidth - v.scrollDOM.clientWidth + 6)   // clear of the vertical scrollbar
+    })
+  }, [])
+  const placeRef = useRef(placeTags)
   const view = useRef<EditorView | null>(null)
   const states = useRef(new Map<string, EditorState>())   // files not on screen
   const shown = useRef(docId)
@@ -176,6 +206,7 @@ export function Editor({ docId, value, onChange, diagnostics, stageLines, breakp
         lintGutter(),
         stageField,
         EditorView.updateListener.of((u) => {
+          if (u.docChanged || u.geometryChanged || u.viewportChanged || u.heightChanged) placeRef.current()
           if (u.docChanged) onChangeRef.current(u.state.doc.toString())
           if (u.startState.field(bpField) !== u.state.field(bpField)) onBpRef.current(bpLines(u.state))
         }),
@@ -188,11 +219,17 @@ export function Editor({ docId, value, onChange, diagnostics, stageLines, breakp
   useEffect(() => {
     const v = new EditorView({ parent: host.current!, state: create(value, breakpoints) })
     view.current = v
+    const onScroll = () => placeRef.current()
+    v.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
     if (apiRef)
       apiRef.current = {
         toggleBreakpointAtCursor: () => v.dispatch({ effects: toggleBp.of(v.state.doc.lineAt(v.state.selection.main.head).from) }),
       }
-    return () => v.destroy()
+    return () => {
+      v.scrollDOM.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame.current)
+      v.destroy()
+    }
     // the editor is created once; later `value` and `docId` changes are applied below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -230,7 +267,23 @@ export function Editor({ docId, value, onChange, diagnostics, stageLines, breakp
 
   useEffect(() => {
     view.current?.dispatch({ effects: setStageLines.of(stageLines) })
-  }, [stageLines])
+    placeTags()
+  }, [stageLines, placeTags])
 
-  return <div className="editor" ref={host} />
+  return (
+    <div className="relative h-full">
+      <div className="editor" ref={host} />
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden={tags.length === 0}>
+        {tags.map((t) => (
+          <div key={t.line} className="absolute flex items-center gap-1" style={{ top: t.top, height: t.height, right: tagRight }}>
+            {t.stages.map((st) => (
+              <Tip key={st} content={`In ${st} · cycle ${cycle ?? 0}`}>
+                <span className={cn('num pointer-events-auto rounded-[3px] bg-surface px-1 text-[11px] leading-4 font-semibold', TONE[STAGE_TONE[st]].text)}>{st}</span>
+              </Tip>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }

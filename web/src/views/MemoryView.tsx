@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Search } from 'lucide-react'
-import { cn, Pill, Segmented, th } from '../ui/primitives'
+import { cn, Pill, Segmented, Tip } from '../ui/primitives'
+
+// header cells without their own border: the header row draws one rule across the column gaps
+const hcell = 'flex h-7 items-center px-2 text-2xs font-medium whitespace-nowrap text-fg-2'
 import { parseAddress, shortHex } from '../format'
 import type { MemAccess, Region } from '../sim/types'
 
@@ -116,9 +119,10 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
   const fmtWord = (w: number) => format === 'hex' ? hex8(w) : format === 'dec' ? String(w | 0)
     : [0, 1, 2, 3].map((k) => ascii((w >>> (8 * k)) & 0xff)).join('')
   const fmtByte = (b: number) => format === 'hex' ? hex2(b) : format === 'dec' ? String(b) : ascii(b)
+  // fixed columns, grouped on the left (the address column also holds the PC / SP / BRK markers)
   const gridCols = unit === 'word'
-    ? 'grid-cols-[minmax(150px,auto)_repeat(4,minmax(88px,1fr))_minmax(140px,auto)]'
-    : 'grid-cols-[minmax(150px,auto)_repeat(16,minmax(26px,1fr))_minmax(140px,auto)]'
+    ? 'grid-cols-[150px_repeat(4,96px)_140px] gap-x-4'
+    : 'grid-cols-[150px_repeat(16,26px)_140px] gap-x-1'
 
   const segments = (['code', 'data', 'heap', 'stack'] as const).map((n) => ({ n, v: regionView(n) }))
 
@@ -128,19 +132,20 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
         {picker}
         <div className="flex gap-1" role="group" aria-label="Jump to segment">
           {segments.map(({ n, v }) => (
-            <button key={n} type="button" disabled={!v} onClick={() => v && setView(v)}
-                    className={cn('h-6 rounded border px-2 text-xs font-medium capitalize transition-colors disabled:opacity-35',
-                      view.name === n ? 'border-line-strong bg-hover text-fg' : 'border-line bg-elevated text-fg-2 hover:text-fg')}>
-              {n}
-              {v && <span className={cn('num ml-1.5 text-2xs', 'text-fg-2')}>{shortHex(v.start)}</span>}
-            </button>
+            <Tip key={n} content={v ? <>{n[0].toUpperCase() + n.slice(1)} starts at <span className="num">{shortHex(v.start)}</span></> : `No ${n} segment`}>
+              <button type="button" aria-disabled={!v} onClick={() => v && setView(v)}
+                      className={cn('h-6 rounded border px-2 text-xs font-medium capitalize transition-colors aria-disabled:opacity-35',
+                        view.name === n ? 'border-line-strong bg-hover text-fg' : 'border-line bg-elevated text-fg-2 hover:text-fg')}>
+                {n}
+              </button>
+            </Tip>
           ))}
         </div>
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-2" aria-hidden />
           <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()}
-                 placeholder="0x10000040 or label" aria-label="Go to address or label"
-                 className={cn('control num w-48 pl-7', bad && 'border-tred')} />
+                 placeholder="Go to address or label" aria-label="Go to address or label"
+                 className={cn('control num w-48 pl-7 placeholder:font-sans placeholder:text-fg-2', bad && 'border-tred')} />
         </div>
         <div className="ml-auto flex items-center gap-2">
           <Segmented label="Cell size" value={unit} onChange={setUnit}
@@ -159,12 +164,12 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
         </span>
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
-        <div className={cn('sticky top-0 z-10 grid min-w-max', gridCols)}>
-          <div className={cn(th, 'flex items-center')}>Address</div>
+        <div className={cn('sticky top-0 z-10 grid min-w-max border-b border-line bg-surface', gridCols)}>
+          <div className={hcell}>Address</div>
           {Array.from({ length: cellsPerRow }, (_, i) => (
-            <div key={i} className={cn(th, 'num flex items-center justify-end')}>+{(i * cellBytes).toString(16).toUpperCase()}</div>
+            <div key={i} className={cn(hcell, 'num justify-end')}>+{(i * cellBytes).toString(16).toUpperCase()}</div>
           ))}
-          <div className={cn(th, 'flex items-center')}>ASCII</div>
+          <div className={hcell}>ASCII</div>
         </div>
         <div className="relative min-w-max" style={{ height: virtual.getTotalSize() }}>
           {items.map((it) => {
@@ -191,9 +196,9 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
                     if (b !== undefined) { text = fmtByte(b); zero = b === 0 }
                   }
                   return (
-                    <div key={flash ? `${c}-${cycle}` : c}
-                         className={cn('num px-2 text-right', zero ? 'text-fg-3' : 'text-fg', flash)}>
-                      {text}
+                    <div key={flash ? `${c}-${cycle}` : c} className="num pr-0.5 text-right">
+                      {/* the read / write highlight hugs the value rather than filling the cell */}
+                      <span className={cn('rounded px-1.5 py-0.5', zero ? 'text-fg-3' : 'text-fg', flash)}>{text}</span>
                     </div>
                   )
                 })}

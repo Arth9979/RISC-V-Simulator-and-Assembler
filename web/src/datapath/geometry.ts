@@ -5,7 +5,9 @@
 // Wires name what they carry; signals.ts gives each one its value and state for a cycle.
 import type { StageName } from '../sim/types'
 
-export const VIEW = { w: 1640, h: 880 }
+// Text is sized in these units: at 100% zoom one unit is one screen pixel. The width ends just past the
+// write-back returns (x 1504), leaving the WB header room for its instruction.
+export const VIEW = { w: 1580, h: 870 }
 
 // ---- tracks: the y of each value as it passes through the pipeline registers
 export const Y = {

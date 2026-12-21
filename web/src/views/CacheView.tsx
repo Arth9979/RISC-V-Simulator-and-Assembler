@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Layers } from 'lucide-react'
 import type { CacheAccess, CacheDetail, CacheView as CacheState } from '../sim/types'
-import { Button, cn, EmptyState, Kpi, Pill, Section } from '../ui/primitives'
+import { Button, cn, EmptyState, Kpi, Pill, RecencyRank, Section } from '../ui/primitives'
+import { rateTone } from '../ui/semantics'
+import { plural } from '../format'
 
 const hex = (v: number, pad = 8) => '0x' + (v >>> 0).toString(16).padStart(pad, '0')
 const short = (v: number) => '0x' + (v >>> 0).toString(16)
@@ -43,11 +45,11 @@ export function CachesView({ detail, access, cycle, enabled, onEnable }: Props) 
       <div className={cn('grid shrink-0 gap-2', caches.length > 1 ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2')}>
         {caches.map(([name, c]) => (
           <Kpi key={name} label={`${name.split(' ')[0]} hit rate`} value={pct(c.stats.hits, c.stats.accesses)}
-               sub={`${c.stats.hits.toLocaleString()} hits · ${c.stats.misses.toLocaleString()} misses`} tone={c.stats.accesses ? 'green' : undefined} />
+               sub={`${plural(c.stats.hits, 'hit')} · ${plural(c.stats.misses, 'miss', 'misses')}`} tone={rateTone(c.stats.hits, c.stats.accesses)} />
         ))}
         {caches.map(([name, c]) => (
           <Kpi key={name + 's'} label={`${name.split(' ')[0]} stall cycles`} value={c.stats.stallCycles.toLocaleString()}
-               sub={`${detail.memoryCycles} cycles per memory access · ${c.stats.writebacks.toLocaleString()} write-backs`} tone={c.stats.stallCycles ? 'amber' : undefined} />
+               sub={`Miss penalty: ${detail.memoryCycles} cycles`} />
         ))}
       </div>
       <div className={cn('grid min-h-0 flex-1 gap-2', caches.length > 1 && 'lg:grid-cols-2')}>
@@ -64,13 +66,13 @@ function CachePanel({ name, cache, access, cycle, memoryCycles }: { name: string
   useEffect(() => {
     if (access) rows.scrollToIndex(access.set, { align: 'auto' })
   }, [access, cycle, rows])
-  // replacement order within each set: 1 = next victim
+  // recency within each set: 1 = most recently used (LRU) or loaded (FIFO); the highest number goes next
   const order = useMemo(() => {
     const out: number[] = Array.from({ length: cache.lines.length }, () => 0)
     for (let s = 0; s < cache.sets; s++) {
       const ways = Array.from({ length: cache.ways }, (_, w) => s * cache.ways + w).filter((i) => cache.lines[i][0])
       const key = (i: number) => (cache.replacement === 'lru' ? cache.lines[i][3] : cache.lines[i][4])
-      ways.sort((x, y) => key(x) - key(y)).forEach((i, k) => { out[i] = k + 1 })
+      ways.sort((x, y) => key(y) - key(x)).forEach((i, k) => { out[i] = k + 1 })
     }
     return out
   }, [cache])
@@ -109,9 +111,7 @@ function CachePanel({ name, cache, access, cycle, memoryCycles }: { name: string
                           <span className="truncate text-fg-2">{short((tag * cache.sets + s) * cache.block)}</span>
                           <span className="ml-auto flex items-center gap-1">
                             {dirty && <span className="rounded-[3px] bg-tamber-bg px-1 text-[10px] text-tamber">D</span>}
-                            {cache.ways > 1 && <span className="text-[10px] text-fg-2" title={order[i] === 1 ? 'next victim' : `replacement order ${order[i]}`}>
-                              {order[i] === 1 && cache.lines.slice(s * cache.ways, s * cache.ways + cache.ways).every((l) => l[0]) ? 'next' : `#${order[i]}`}
-                            </span>}
+                            {cache.ways > 1 && <RecencyRank policy={cache.replacement === 'lru' ? 'lru' : 'fifo'} n={order[i]} />}
                           </span>
                         </>
                       ) : <span className="text-fg-3">–</span>}
@@ -130,15 +130,31 @@ function CachePanel({ name, cache, access, cycle, memoryCycles }: { name: string
 /** The access this cycle: address fields, result, and what it cost. */
 function AccessCard({ cache, access, memoryCycles }: { cache: CacheState; access?: CacheAccess; memoryCycles: number }) {
   const tagBits = 32 - cache.indexBits - cache.offsetBits
-  if (!access)
-    return <p className="shrink-0 px-3 py-3 text-xs text-fg-2">No access this cycle.</p>
   const fields: [string, number, string, string][] = [
-    ['tag', tagBits, short(access.tag), 'bg-tblue-bg text-tblue'],
-    ...(cache.indexBits ? [['set', cache.indexBits, String(access.set), 'bg-tpurple-bg text-tpurple'] as [string, number, string, string]] : []),
-    ['offset', cache.offsetBits, String(access.offset), 'bg-tslate-bg text-fg-2'],
+    ['tag', tagBits, access ? short(access.tag) : '–', 'bg-tblue-bg text-tblue'],
+    ...(cache.indexBits ? [['set', cache.indexBits, access ? String(access.set) : '–', 'bg-tpurple-bg text-tpurple'] as [string, number, string, string]] : []),
+    ['offset', cache.offsetBits, access ? String(access.offset) : '–', 'bg-tslate-bg text-fg-2'],
   ]
+  const bar = (
+    <div className={cn('flex overflow-hidden rounded border border-line text-center', !access && 'opacity-40 grayscale')} aria-label="Address fields">
+      {fields.map(([name, bits, value, cls]) => (
+        <div key={name} className={cn('min-w-[92px] px-2 py-1 whitespace-nowrap', cls)} style={{ flex: Math.max(bits, 5) }}>
+          <div className="num text-xs">{value}</div>
+          <div className="text-[10px] opacity-80">{name} · {bits} bit{bits === 1 ? '' : 's'}</div>
+        </div>
+      ))}
+    </div>
+  )
+  // the same height with or without an access, so both panels' set tables start level
+  if (!access)
+    return (
+      <div className="min-h-[150px] shrink-0 space-y-2 px-3 py-3">
+        <p className="flex h-[18px] items-center text-xs text-fg-2">No access this cycle</p>
+        {bar}
+      </div>
+    )
   return (
-    <div className="shrink-0 space-y-2 px-3 py-3">
+    <div className="min-h-[150px] shrink-0 space-y-2 px-3 py-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Pill tone={access.hit ? 'green' : 'red'}>{access.hit ? 'hit' : 'miss'}</Pill>
         <span className="text-fg-2">{access.write ? 'store to' : 'read of'}</span>
@@ -146,14 +162,7 @@ function AccessCard({ cache, access, memoryCycles }: { cache: CacheState; access
         <span className="num text-fg-2" title="Caches use physical addresses: frame × page size + offset">physical {hex(access.addr)}</span>
         <span className="num ml-auto text-fg-2">{access.cycles ? `+${access.cycles} cycles` : 'no stall'}</span>
       </div>
-      <div className="flex overflow-hidden rounded border border-line text-center" aria-label="Address fields">
-        {fields.map(([name, bits, value, cls]) => (
-          <div key={name} className={cn('min-w-0 px-2 py-1', cls)} style={{ flex: Math.max(bits, 5) }}>
-            <div className="num text-xs">{value}</div>
-            <div className="text-[10px] opacity-80">{name} · {bits} bit{bits === 1 ? '' : 's'}</div>
-          </div>
-        ))}
-      </div>
+      {bar}
       <p className="text-2xs leading-4 text-fg-2">
         {access.hit ? `Found in set ${access.set}, way ${access.way}.`
           : access.allocated ? <>Block loaded into set {access.set}, way {access.way} ({memoryCycles} cycles)
