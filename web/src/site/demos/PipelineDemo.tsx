@@ -109,7 +109,7 @@ export function PipelineDemo({ tabs }: { tabs?: ReactNode }) {
             </div>
           </div>
           <div className="h-[216px]">
-            <Diagram history={s.history} labelWidth={compact ? 118 : 160} />
+            <Diagram history={s.history} labelWidth={compact ? 118 : 160} size="sm" />
           </div>
         </div>
       </div>
