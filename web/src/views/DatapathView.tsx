@@ -182,16 +182,16 @@ export function DatapathView({ history, pipelined }: Props) {
           {STAGE_COLUMNS.map((c, i) => {
             const h = frame.headers[c.stage]
             const tone = STAGE_VAR[c.stage]
-            const badge = h.state === 'bubble' ? ['bubble', 'var(--text-muted)'] : h.state === 'flushed' ? ['flushed', 'var(--tone-red)']
-              : h.state === 'stalled' ? ['stalled', 'var(--tone-amber)'] : h.state === 'trap' ? [h.trap ?? 'trap', 'var(--tone-red)'] : null
+            const badge = h.state === 'bubble' ? ['bubble', 'var(--text-secondary)'] : h.state === 'flushed' ? ['flushed', 'var(--tone-red)']
+              : h.state === 'stalled' ? ['stalled', 'var(--text-primary)'] : h.state === 'trap' ? [h.trap ?? 'trap', 'var(--tone-red)'] : null
             return (
               <g key={c.stage} pointerEvents="none">
                 {i % 2 === 1 && <rect x={c.x0} y={0} width={c.x1 - c.x0} height={VIEW.h} fill="var(--text-primary)" opacity={0.012} />}
                 <rect x={c.x0 + 4} y={4} width={c.x1 - c.x0 - 8} height={Y.headerH - 8} rx={4} fill="var(--bg-surface)" stroke="var(--border-subtle)" />
                 <rect x={c.x0 + 4} y={4} width={3} height={Y.headerH - 8} rx={1.5} fill={tone} />
                 <text x={c.x0 + 14} y={20} fontSize={11} fontWeight={600} fill={tone} fontFamily="var(--dp-mono)">{c.stage}</text>
-                <text x={c.x0 + 14 + c.stage.length * 8 + 6} y={20} fontSize={10} fill="var(--text-muted)" fontFamily="var(--dp-sans)">{STAGE_NAME[c.stage]}</text>
-                {h.pc !== undefined && <text x={c.x1 - 10} y={20} textAnchor="end" fontSize={9.5} fill="var(--text-muted)" fontFamily="var(--dp-mono)">{hex(h.pc).replace(/^0x0+(?=.)/, '0x')}</text>}
+                <text x={c.x0 + 14 + c.stage.length * 8 + 6} y={20} fontSize={10} fill="var(--text-secondary)" fontFamily="var(--dp-sans)">{STAGE_NAME[c.stage]}</text>
+                {h.pc !== undefined && <text x={c.x1 - 10} y={20} textAnchor="end" fontSize={9.5} fill="var(--text-secondary)" fontFamily="var(--dp-mono)">{hex(h.pc).replace(/^0x0+(?=.)/, '0x')}</text>}
                 <text x={c.x0 + 14} y={35} fontSize={11} fill={h.state === 'flushed' ? 'var(--text-muted)' : 'var(--text-primary)'} fontFamily="var(--dp-mono)"
                       textDecoration={h.state === 'flushed' ? 'line-through' : undefined}>
                   {h.text ? clip(h.text, Math.floor((c.x1 - c.x0 - 90) / 6.6)) : ''}
@@ -256,7 +256,7 @@ export function DatapathView({ history, pipelined }: Props) {
             if (!text) return null
             const [x, y] = labelAnchor(w)
             const width = text.length * 5.6 + 8
-            const color = s.emphasis ? wireStroke(look(w.id)).stroke : STAGE_VAR[w.stage]
+            const color = s.emphasis === 'stall' ? 'var(--text-secondary)' : s.emphasis ? wireStroke(look(w.id)).stroke : STAGE_VAR[w.stage]
             return (
               <g key={`l-${w.id}`} pointerEvents="none">
                 <rect x={x - width / 2} y={y - 15} width={width} height={12} rx={3} fill="var(--dp-canvas)" stroke={color} strokeWidth={0.75} />
@@ -294,7 +294,7 @@ export function DatapathView({ history, pipelined }: Props) {
         </div>
 
         <Legend />
-        {!cycle && <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-xs text-fg-3">Step (F10) to see data flow through the datapath.</p>}
+        {!cycle && <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-xs text-fg-2">Step (F10) to see data flow through the datapath.</p>}
         {hover && <Tooltip target={hover} frame={frame} x={hover.x} y={hover.y} boxW={box.current?.clientWidth ?? 0} />}
       </div>
 
@@ -318,30 +318,30 @@ function Tooltip({ target, frame, x, y, boxW }: { target: Target; frame: ReturnT
   if (target.kind === 'wire') {
     const w = WIRE[target.id], s = frame.wires[target.id]
     title = w.name
-    body = !s?.active && s?.value === undefined && !s?.text ? <span className="text-fg-3">idle this cycle</span> : (
+    body = !s?.active && s?.value === undefined && !s?.text ? <span className="text-fg-2">idle this cycle</span> : (
       <>
-        {s?.value !== undefined && (w.bits ?? 32) === 32 && <div className="num text-fg">{hex(s.value)} <span className="text-fg-3">{describeValue(s.value)}</span></div>}
+        {s?.value !== undefined && (w.bits ?? 32) === 32 && <div className="num text-fg">{hex(s.value)} <span className="text-fg-2">{describeValue(s.value)}</span></div>}
         {s?.text && <div className="num text-fg">{s.text}</div>}
         {!s?.text && s?.value !== undefined && (w.bits ?? 32) < 32 && <div className="num text-fg">{s.value}</div>}
         {s?.value !== undefined && INSTR_WIRES.has(target.id) && <BitFields word={s.value} />}
-        {!s?.active && <div className="text-fg-3">not used by this instruction</div>}
+        {!s?.active && <div className="text-fg-2">not used by this instruction</div>}
       </>
     )
   } else if (target.kind === 'block') {
     const b = BLOCK[target.id], s = frame.blocks[target.id]
     title = b.name
-    body = s?.rows.length ? <Rows rows={s.rows.slice(0, 4)} /> : <span className="text-fg-3">idle this cycle</span>
+    body = s?.rows.length ? <Rows rows={s.rows.slice(0, 4)} /> : <span className="text-fg-2">idle this cycle</span>
   } else {
     const p = frame.pillars[target.id]
     title = `${target.id} pipeline register`
-    body = p?.rows.length ? <Rows rows={p.rows.slice(0, 5)} /> : <span className="text-fg-3">holds a bubble</span>
+    body = p?.rows.length ? <Rows rows={p.rows.slice(0, 5)} /> : <span className="text-fg-2">holds a bubble</span>
   }
   const left = x + 280 > boxW ? Math.max(4, x - 270) : x + 14
   return (
     <div className="pointer-events-none absolute z-20 w-64 rounded-md border border-line bg-elevated px-3 py-2 text-xs shadow-lg" style={{ left, top: y + 14 }}>
       <div className="mb-1 font-medium text-fg">{title}</div>
       {body}
-      <div className="mt-1.5 text-2xs text-fg-3">Click to pin</div>
+      <div className="mt-1.5 text-2xs text-fg-2">Click to pin</div>
     </div>
   )
 }
@@ -351,7 +351,7 @@ function Rows({ rows }: { rows: [string, string][] }) {
     <table className="w-full">
       <tbody>
         {rows.map(([k, v]) => (
-          <tr key={k}><td className="py-0.5 pr-3 align-top whitespace-nowrap text-fg-3">{k}</td><td className="num py-0.5 break-all text-fg">{v}</td></tr>
+          <tr key={k}><td className="py-0.5 pr-3 align-top whitespace-nowrap text-fg-2">{k}</td><td className="num py-0.5 break-all text-fg">{v}</td></tr>
         ))}
       </tbody>
     </table>
@@ -368,9 +368,9 @@ function BitFields({ word }: { word: number }) {
     <div className="mt-1.5 flex overflow-hidden rounded border border-line text-center">
       {fields.map(([name, hi, lo, v]) => (
         <div key={name} className="min-w-0 border-r border-line px-1 py-0.5 last:border-0" style={{ flex: hi - lo + 1 }}>
-          <div className="num text-[9px] text-fg-3">{hi}:{lo}</div>
+          <div className="num text-[9px] text-fg-2">{hi}:{lo}</div>
           <div className="num text-2xs text-fg">{v.toString(2).padStart(hi - lo + 1, '0').slice(-7)}</div>
-          <div className="truncate text-[9px] text-fg-3">{name}</div>
+          <div className="truncate text-[9px] text-fg-2">{name}</div>
         </div>
       ))}
     </div>
@@ -422,9 +422,9 @@ function Inspector({ target, frame, onClose, onSelect, compact }:
         <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium">{title}</h2>
         <IconButton icon={X} label="Close (Esc)" onClick={onClose} />
       </header>
-      <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs scroll-thin">
+      <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
         <p className="leading-5 text-fg-2">{about}</p>
-        {rows.length > 0 ? <Rows rows={rows} /> : <p className="text-fg-3">Idle this cycle.</p>}
+        {rows.length > 0 ? <Rows rows={rows} /> : <p className="text-fg-2">Idle this cycle.</p>}
         {extra}
       </div>
     </aside>
@@ -436,7 +436,7 @@ const endName = (id: string) => (id ? BLOCK[id]?.name ?? `${id} register` : 'a b
 function Connections({ ids, onSelect }: { ids: string[]; onSelect: (t: Target) => void }) {
   return (
     <div>
-      <h3 className="mb-1 text-2xs font-medium text-fg-3">Connects</h3>
+      <h3 className="mb-1 text-2xs font-medium text-fg-2">Connects</h3>
       <ul className="space-y-0.5">
         {ids.map((id) => (
           <li key={id}>
@@ -454,16 +454,16 @@ function WireList({ id, frame, onSelect }: { id: string; frame: ReturnType<typeo
   if (!wires.length) return null
   return (
     <div>
-      <h3 className="mb-1 text-2xs font-medium text-fg-3">Wires</h3>
+      <h3 className="mb-1 text-2xs font-medium text-fg-2">Wires</h3>
       <ul className="space-y-0.5">
         {wires.map((w) => {
           const s = frame.wires[w.id]
           const dir = w.ends[1] === id ? 'in' : 'out'
           return (
             <li key={w.id} className="flex items-baseline gap-2">
-              <span className="w-6 shrink-0 text-2xs text-fg-3">{dir}</span>
+              <span className="w-6 shrink-0 text-2xs text-fg-2">{dir}</span>
               <button type="button" onClick={() => onSelect({ kind: 'wire', id: w.id })}
-                      className={cn('min-w-0 flex-1 truncate text-left hover:text-fg', s?.active ? 'text-fg-2' : 'text-fg-3')}>{w.name}</button>
+                      className={cn('min-w-0 flex-1 truncate text-left hover:text-fg', s?.active ? 'text-fg-2' : 'text-fg-2')}>{w.name}</button>
               <span className="num shrink-0 text-fg">{s?.active ? (s.text && (w.bits ?? 32) < 32 ? s.text : s.value !== undefined ? hex(s.value) : s.text ?? '') : ''}</span>
             </li>
           )
@@ -475,12 +475,14 @@ function WireList({ id, frame, onSelect }: { id: string; frame: ReturnType<typeo
 
 function Legend() {
   const items: [string, string, boolean?][] = [['IF', STAGE_VAR.IF], ['ID', STAGE_VAR.ID], ['EX', STAGE_VAR.EX], ['MEM', STAGE_VAR.MEM], ['WB', STAGE_VAR.WB],
-    ['forward', 'var(--tone-pink)'], ['stall', 'var(--tone-amber)'], ['flush', 'var(--tone-red)'], ['control', 'var(--text-muted)', true], ['idle', 'var(--dp-idle)']]
+    ['forward', 'var(--tone-pink)'], ['stall', 'hatch'], ['flush', 'var(--tone-red)'], ['control', 'var(--text-muted)', true], ['idle', 'var(--dp-idle)']]
   return (
-    <div className="pointer-events-none absolute bottom-2 left-2 hidden max-w-[calc(100%-470px)] flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-2xs text-fg-3 md:flex">
+    <div className="pointer-events-none absolute bottom-2 left-2 hidden max-w-[calc(100%-470px)] flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-2xs text-fg-2 md:flex">
       {items.map(([name, color, dashed]) => (
         <span key={name} className="flex items-center gap-1.5">
-          <svg width="16" height="4" aria-hidden><path d="M0,2 H16" stroke={color} strokeWidth={2} strokeDasharray={dashed ? '3 3' : undefined} /></svg>
+          {color === 'hatch'
+            ? <span className="hatch-stall h-1.5 w-4 rounded-[1px]" aria-hidden />
+            : <svg width="16" height="4" aria-hidden><path d="M0,2 H16" stroke={color} strokeWidth={2} strokeDasharray={dashed ? '3 3' : undefined} /></svg>}
           {name}
         </span>
       ))}

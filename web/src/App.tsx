@@ -537,7 +537,7 @@ export default function App() {
     : status === 'cycle-limit' ? <Pill tone="red">Cycle limit</Pill>
     : <Pill>Paused</Pill>
 
-  const off = <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-3">OFF</span>
+  const off = <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-2">OFF</span>
   const badges: Record<Page, ReactNode> = {
     pipeline: null,
     datapath: null,
@@ -552,36 +552,35 @@ export default function App() {
   }
 
   const tabs = (
-    <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-line bg-canvas scroll-thin" role="tablist" aria-label="Programs, one process each">
+    <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-line bg-canvas" role="tablist" aria-label="Programs, one process each">
       {files.map((f, i) => {
         const active = i === ws.active
         const bad = !!checks[f.id]?.errors.length
         return (
           <div key={f.id} className={cn('flex shrink-0 items-center border-r border-line-subtle', active ? 'bg-surface text-fg' : 'text-fg-2 hover:text-fg')}>
-            <button type="button" role="tab" aria-selected={active} onClick={() => setWs((w) => ({ ...w, active: i }))}
-                    title={multi ? `Process ${i + 1}: ${f.name}` : f.name}
-                    className={cn('flex h-full items-center gap-1.5 border-t-2 pr-1 pl-2.5 text-xs', active ? 'border-focus' : 'border-transparent', !multi && 'pr-3')}>
-              {multi && <span className={cn('num text-[10px] font-semibold', TONE[pidTone(i + 1)].text)}>P{i + 1}</span>}
-              <span className="num max-w-36 truncate">{f.name}</span>
-              {bad ? <span className="size-1.5 rounded-full bg-tred" title="has errors" />
-                : edited(f) ? <span className="text-fg-3" title="edited since it was opened or saved">•</span> : null}
-            </button>
-            {multi && (
-              <button type="button" aria-label={`Close ${f.name}`} title="Close"
-                      onClick={() => closeProgram(i)}
-                      className="mr-1 flex size-5 items-center justify-center rounded text-fg-3 hover:bg-hover hover:text-fg">
-                <X className="size-3" aria-hidden />
+            <Tip content={<>{multi ? `Process ${i + 1}: ${f.name}` : f.name}{bad ? ' · has errors' : edited(f) ? ' · edited since it was opened or saved' : ''}</>}>
+              <button type="button" role="tab" aria-selected={active} onClick={() => setWs((w) => ({ ...w, active: i }))}
+                      className={cn('flex h-full items-center gap-1.5 border-t-2 pr-1 pl-2.5 text-xs', active ? 'border-focus' : 'border-transparent', !multi && 'pr-3')}>
+                {multi && <span className={cn('num text-[10px] font-semibold', TONE[pidTone(i + 1)].text)}>P{i + 1}</span>}
+                <span className="num max-w-36 truncate">{f.name}</span>
+                {bad ? <span className="size-1.5 rounded-full bg-tred"><span className="sr-only">has errors</span></span>
+                  : edited(f) ? <span className="text-fg-2"><span aria-hidden>•</span><span className="sr-only">edited</span></span> : null}
               </button>
+            </Tip>
+            {multi && (
+              <IconButton icon={X} label={`Close ${f.name}`} tip="Close" size="sm" onClick={() => closeProgram(i)} className="mr-1" />
             )}
           </div>
         )
       })}
-      <button type="button" onClick={() => setAddOpen(true)} disabled={files.length >= MAX_PROGRAMS}
-              title={files.length >= MAX_PROGRAMS ? `At most ${MAX_PROGRAMS} processes` : 'Add a program that runs as another process'}
-              className="flex shrink-0 items-center gap-1 px-2.5 text-xs text-fg-3 hover:text-fg disabled:opacity-40">
-        <Plus className="size-3.5" aria-hidden />{!multi && <span>Process</span>}
-        <span className="sr-only">Add a process</span>
-      </button>
+      <Tip content={files.length >= MAX_PROGRAMS ? `At most ${MAX_PROGRAMS} processes` : 'Add a program that runs as another process'}>
+        {/* aria-disabled rather than disabled, so the tooltip still explains why at the limit */}
+        <button type="button" onClick={() => files.length < MAX_PROGRAMS && setAddOpen(true)} aria-disabled={files.length >= MAX_PROGRAMS}
+                aria-label={multi ? 'Add a process' : undefined}
+                className="flex shrink-0 items-center gap-1 px-2.5 text-xs text-fg-2 hover:text-fg aria-disabled:opacity-40 aria-disabled:hover:text-fg-2">
+          <Plus className="size-3.5" aria-hidden />{!multi && <span>Process</span>}
+        </button>
+      </Tip>
     </div>
   )
 
@@ -596,8 +595,8 @@ export default function App() {
           {sidebar === 'code' && (diagnostics.length
             ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill>
             : !loaded && snapshot ? <Pill tone="amber">edited · restarts on next step</Pill>
-            : file.breakpoints.length ? <Pill tone="red" title="click the gutter or press F9 to toggle">{file.breakpoints.length} breakpoint{file.breakpoints.length > 1 ? 's' : ''}</Pill> : null)}
-          <IconButton icon={PanelLeftClose} label="Hide program (Ctrl+B)" onClick={() => setSidebar('closed')} />
+            : file.breakpoints.length ? <Tip content={<>Click the gutter or press <Kbd>F9</Kbd> to toggle</>}><span className="inline-flex"><Pill tone="red">{file.breakpoints.length} breakpoint{file.breakpoints.length > 1 ? 's' : ''}</Pill></span></Tip> : null)}
+          <IconButton icon={PanelLeftClose} label="Hide program" tip={<>Hide program <Kbd>Ctrl+B</Kbd></>} onClick={() => setSidebar('closed')} />
         </div>
       </div>
       {sidebar === 'code' && tabs}
@@ -611,13 +610,17 @@ export default function App() {
 
   const workspace = (
     <div className="flex h-full min-w-0 flex-col">
-      <nav className="flex h-10 shrink-0 items-end gap-1 overflow-x-auto border-b border-line bg-surface px-2 scroll-thin" aria-label="Views">
+      {/* The active underline is drawn inside the tab (inset shadow), so nothing pokes past the bar: an x-scrolling
+          box with even 1px of vertical overflow shows a vertical scrollbar too. */}
+      <nav className="flex h-10 shrink-0 items-stretch gap-1 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-2" aria-label="Views">
         {PAGES.map((p, i) => (
-          <a key={p} href={`#/${p}`} aria-current={page === p ? 'page' : undefined} title={`Alt+${i + 1}`}
-             className={cn('-mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13px] transition-colors',
-               page === p ? 'border-focus text-fg' : 'border-transparent text-fg-2 hover:text-fg')}>
-            {PAGE_TITLE[p]}{badges[p]}
-          </a>
+          <Tip key={p} content={<>{PAGE_TITLE[p]} <Kbd>Alt+{i + 1}</Kbd></>}>
+            <a href={`#/${p}`} aria-current={page === p ? 'page' : undefined}
+               className={cn('flex shrink-0 items-center gap-1.5 px-3 text-[13px] transition-colors',
+                 page === p ? 'text-fg shadow-[inset_0_-2px_0_var(--accent-focus)]' : 'text-fg-2 hover:text-fg')}>
+              {PAGE_TITLE[p]}{badges[p]}
+            </a>
+          </Tip>
         ))}
         {/* chips that do not fit wrap onto a second line, which is clipped: they drop out from the right instead of squeezing */}
         <div className="ml-auto hidden h-[20px] min-w-0 flex-1 flex-wrap justify-end gap-1 self-center overflow-hidden pl-2 xl:flex">
@@ -630,7 +633,7 @@ export default function App() {
             options.dcache && `D$ ${options.dcacheSize / 1024 >= 1 ? options.dcacheSize / 1024 + 'K' : options.dcacheSize + 'B'}`].filter(Boolean).join(' ')}</ConfigChip>}
         </div>
       </nav>
-      <main className="min-h-0 flex-1 overflow-auto p-2 scroll-thin">
+      <main className="min-h-0 flex-1 overflow-auto p-2">
         {page === 'pipeline' && (
           <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} proc={proc} picker={picker}
                         regions={vmProc?.regions ?? []} radix={radix} onRadix={setRadix} onShowAddress={showAddress} />
@@ -681,10 +684,12 @@ export default function App() {
       <div className="flex h-dvh min-h-[480px] flex-col">
         {/* ---------------------------------------------------------- control bar */}
         <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface px-3 py-1.5 md:h-11 md:flex-nowrap md:py-0">
-          <a href="../" className="flex items-center gap-2 pr-1" title="RISC-V Simulator home">
+          <Tip content="RISC-V Simulator home">
+          <a href="../" className="flex items-center gap-2 pr-1" aria-label="RISC-V Simulator home">
             <span className="num flex size-6 items-center justify-center rounded border border-line-strong text-[10px] font-semibold text-fg">RV</span>
             <h1 className="hidden text-[13px] font-medium whitespace-nowrap 2xl:block">RISC-V Simulator</h1>
           </a>
+          </Tip>
           <select className="control w-36 min-w-0 md:w-40" value="" aria-label="Open an example program"
                   onChange={(e) => openExample(e.target.value)}>
             <option value="" disabled>Open example…</option>
@@ -694,8 +699,8 @@ export default function App() {
             </optgroup>
           </select>
           <div className="flex items-center">
-            <IconButton icon={FolderOpen} label="Open a .asm file into this tab (Ctrl+O)" onClick={() => pickFile('replace')} />
-            <IconButton icon={Download} label="Save this tab's program (Ctrl+S)" onClick={saveFile} />
+            <IconButton icon={FolderOpen} label="Open a .asm file into this tab" tip={<>Open a .asm file into this tab <Kbd>Ctrl+O</Kbd></>} onClick={() => pickFile('replace')} />
+            <IconButton icon={Download} label="Save this tab's program" tip={<>Save this tab's program <Kbd>Ctrl+S</Kbd></>} onClick={saveFile} />
             <IconButton icon={Share2} label="Share a link to these programs" onClick={() => setShareOpen(true)} />
             <input ref={fileInput} type="file" accept=".asm,.s,.S,.txt" className="hidden" aria-hidden tabIndex={-1}
                    onChange={(e) => {
@@ -717,24 +722,28 @@ export default function App() {
             ) : (
               <Tip content={<>Pause <Kbd>Esc</Kbd></>}><Button variant="primary" icon={Pause} onClick={pause}>Pause</Button></Tip>
             )}
-            <label className="ml-2 hidden items-center gap-2 text-2xs text-fg-3 lg:flex" title="Animation speed">
+            <Tip content="Animation speed: cycles per second while animating">
+            <label className="ml-2 hidden items-center gap-2 text-2xs text-fg-2 lg:flex">
               <input type="range" min={1} max={60} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}
                      className="w-20 accent-[var(--accent-focus)]" aria-label="Animation speed" />
               <span className="num w-8">{speed}/s</span>
             </label>
+            </Tip>
           </div>
           <div className="ml-auto flex items-center gap-1 md:gap-3">
             {statusPill}
-            <div className="num hidden gap-3 text-xs text-fg-3 sm:flex">
+            <div className="num hidden gap-3 text-xs text-fg-2 sm:flex">
               <span>cycle <span className="text-fg">{(stats?.cycles ?? 0).toLocaleString()}</span></span>
               <span>CPI <span className="text-fg">{stats?.instructions ? stats.cpi.toFixed(2) : '–'}</span></span>
             </div>
             <div className="hidden h-5 w-px bg-line md:block" aria-hidden />
-            <a href="../docs/" aria-label="Documentation" title="Documentation"
-               className="inline-flex size-7 shrink-0 items-center justify-center rounded text-fg-2 transition-colors hover:bg-hover hover:text-fg">
-              <BookOpen className="size-4" strokeWidth={1.75} aria-hidden />
-            </a>
-            <IconButton icon={Keyboard} label="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)} className="hidden md:inline-flex" />
+            <Tip content="Documentation">
+              <a href="../docs/" aria-label="Documentation"
+                 className="inline-flex size-7 shrink-0 items-center justify-center rounded text-fg-2 transition-colors hover:bg-hover hover:text-fg">
+                <BookOpen className="size-4" strokeWidth={1.75} aria-hidden />
+              </a>
+            </Tip>
+            <IconButton icon={Keyboard} label="Keyboard shortcuts" tip={<>Keyboard shortcuts <Kbd>?</Kbd></>} onClick={() => setHelpOpen(true)} className="hidden md:inline-flex" />
             <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
                         onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
             <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
@@ -752,7 +761,7 @@ export default function App() {
           {sidebar === 'closed' ? (
             <>
               <nav className="flex w-10 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2" aria-label="Program">
-                <IconButton icon={PanelLeftOpen} label="Show program (Ctrl+B)" onClick={() => setSidebar('code')} />
+                <IconButton icon={PanelLeftOpen} label="Show program" tip={<>Show program <Kbd>Ctrl+B</Kbd></>} onClick={() => setSidebar('code')} />
                 <IconButton icon={Code2} label="Code" onClick={() => setSidebar('code')} />
                 <div className="relative">
                   <IconButton icon={Terminal} label="Output" onClick={() => setSidebar('output')} />
@@ -780,14 +789,14 @@ export default function App() {
             {SHORTCUTS.map(([keys, what]) => (
               <tr key={what} className="border-b border-line-subtle last:border-0">
                 <td className="py-1.5 pr-4 whitespace-nowrap">
-                  {keys.map((k, i) => <span key={k}>{i > 0 && <span className="px-1 text-fg-3">+</span>}<Kbd>{k}</Kbd></span>)}
+                  {keys.map((k, i) => <span key={k}>{i > 0 && <span className="px-1 text-fg-2">+</span>}<Kbd>{k}</Kbd></span>)}
                 </td>
                 <td className="py-1.5 text-fg-2">{what}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="mt-3 text-2xs text-fg-3">
+        <p className="mt-3 text-2xs text-fg-2">
           Breakpoints: click left of a line number in the editor; each one belongs to the process of its tab. In the pipeline
           the run pauses when that instruction is fetched; in the single-cycle CPU just before it executes. Drag the gaps
           between panels to resize them; double-click a gap to reset.
@@ -846,26 +855,26 @@ function Exit({ proc }: { proc: ProcessState }) {
 }
 
 function Output({ procs }: { procs: ProcessState[] }) {
-  const hint = <p className="text-xs text-fg-3">No output yet. Programs print with ecall: a7 = 1 (int), 4 (string), 11 (char).</p>
+  const hint = <p className="text-xs text-fg-2">No output yet. Programs print with ecall: a7 = 1 (int), 4 (string), 11 (char).</p>
   if (procs.length <= 1) {
     const proc = procs[0]
     return (
-      <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
+      <div className="min-h-0 flex-1 overflow-auto p-3">
         {proc?.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{proc.console}</pre> : hint}
         {proc && proc.state === 'terminated' && <div className="mt-3 border-t border-line pt-1"><Exit proc={proc} /></div>}
       </div>
     )
   }
   return (
-    <div className="min-h-0 flex-1 divide-y divide-line overflow-auto scroll-thin">
+    <div className="min-h-0 flex-1 divide-y divide-line overflow-auto">
       {procs.map((p) => (
         <section key={p.pid} className="p-3" aria-label={`Output of process ${p.pid}`}>
           <header className="mb-1.5 flex items-center gap-2 text-2xs">
             <Pill tone={pidTone(p.pid)}>P{p.pid}</Pill>
             <span className="num truncate text-fg-2">{p.name}</span>
-            <span className="ml-auto text-fg-3">{p.state}</span>
+            <span className="ml-auto text-fg-2">{p.state}</span>
           </header>
-          {p.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{p.console}</pre> : <p className="text-2xs text-fg-3">No output.</p>}
+          {p.console ? <pre className="num text-xs whitespace-pre-wrap text-fg">{p.console}</pre> : <p className="text-2xs text-fg-2">No output.</p>}
           <Exit proc={p} />
         </section>
       ))}
@@ -885,13 +894,13 @@ function AddProcess({ open, onOpenChange, count, scheduler, onEmpty, onExample, 
         <Button icon={FilePlus2} onClick={onEmpty} className="justify-start">Empty program</Button>
         <Button icon={FolderOpen} onClick={onFile} className="justify-start">Open a .asm file…</Button>
       </div>
-      <h3 className="mt-4 mb-1.5 text-2xs font-medium tracking-wide text-fg-3 uppercase">Or an example</h3>
+      <h3 className="mt-4 mb-1.5 text-2xs font-medium tracking-wide text-fg-2 uppercase">Or an example</h3>
       <ul className="divide-y divide-line-subtle rounded border border-line">
         {EXAMPLES.map((ex) => (
           <li key={ex.id}>
             <button type="button" onClick={() => onExample(ex.id)} className="w-full px-3 py-2 text-left hover:bg-hover">
               <span className="block text-xs text-fg">{ex.title}</span>
-              <span className="block text-2xs leading-4 text-fg-3">{ex.summary}</span>
+              <span className="block text-2xs leading-4 text-fg-2">{ex.summary}</span>
             </button>
           </li>
         ))}
@@ -943,7 +952,7 @@ function ShareDialog({ open, onOpenChange, files, active, options, page }:
                className="control num min-w-0 flex-1 text-2xs" />
         <Button variant="primary" icon={copied ? Check : Copy} onClick={copy} disabled={!link}>{copied ? 'Copied' : 'Copy'}</Button>
       </div>
-      <p className={cn('mt-2 text-2xs', copied === false ? 'text-tred' : 'text-fg-3')}>
+      <p className={cn('mt-2 text-2xs', copied === false ? 'text-tred' : 'text-fg-2')}>
         {copied === false ? 'The browser blocked the clipboard: select the link and copy it.'
           : link ? `${link.length.toLocaleString()} characters${link.length > 8000 ? '. Some chat apps cut long links; for large programs, share the .asm files instead.' : ''}` : ' '}
       </p>
@@ -952,9 +961,9 @@ function ShareDialog({ open, onOpenChange, files, active, options, page }:
 }
 
 function ConfigChip({ children }: { children: ReactNode }) {
-  return <span className="num rounded-[3px] border border-line px-1.5 text-2xs leading-[18px] whitespace-nowrap text-fg-3">{children}</span>
+  return <span className="num rounded-[3px] border border-line px-1.5 text-2xs leading-[18px] whitespace-nowrap text-fg-2">{children}</span>
 }
 
 function NotStarted() {
-  return <p className="p-4 text-xs text-fg-3">Press Step (F10) or Run (F5) to start the program.</p>
+  return <p className="p-4 text-xs text-fg-2">Press Step (F10) or Run (F5) to start the program.</p>
 }

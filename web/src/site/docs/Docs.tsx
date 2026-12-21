@@ -51,7 +51,7 @@ export default function Docs() {
   return (
     <div className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[220px_minmax(0,1fr)_200px]">
       {/* page tree */}
-      <aside className="sticky top-[52px] hidden h-[calc(100dvh-52px)] overflow-y-auto py-8 pr-2 scroll-thin lg:block">
+      <aside className="sticky top-[52px] hidden h-[calc(100dvh-52px)] overflow-y-auto py-8 pr-2 lg:block">
         <SearchButton onClick={() => setSearch(true)} />
         <p className="mt-6 mb-2 px-3 text-xs font-medium text-fg-3">Guides</p>
         {nav}
@@ -91,7 +91,7 @@ export default function Docs() {
       </main>
 
       {/* on this page */}
-      <aside className="sticky top-[52px] hidden h-[calc(100dvh-52px)] overflow-y-auto py-12 scroll-thin xl:block">
+      <aside className="sticky top-[52px] hidden h-[calc(100dvh-52px)] overflow-y-auto py-12 xl:block">
         <Toc key={doc.slug} />
       </aside>
 
@@ -248,7 +248,7 @@ function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
                    className="h-12 min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-fg-3" />
             <Kbd>Esc</Kbd>
           </div>
-          <ul ref={list} id="doc-results" role="listbox" className="overflow-y-auto p-2 scroll-thin">
+          <ul ref={list} id="doc-results" role="listbox" className="overflow-y-auto p-2">
             {!index && <li className="px-3 py-6 text-center text-sm text-fg-3">Indexing…</li>}
             {index && !results.length && <li className="px-3 py-6 text-center text-sm text-fg-3">No results for “{query}”.</li>}
             {results.map((e, i) => (

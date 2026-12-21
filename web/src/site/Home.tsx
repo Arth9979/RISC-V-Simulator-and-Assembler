@@ -184,7 +184,7 @@ const PIPE_ROWS: { text: string; cells: Cell[] }[] = [
 
 function MiniPipeline() {
   return (
-    <div className="overflow-x-auto rounded-lg border border-line-subtle bg-surface p-3 scroll-thin">
+    <div className="overflow-x-auto rounded-lg border border-line-subtle bg-surface p-3">
       <div className="min-w-[400px]">
         <div className="grid grid-cols-[112px_repeat(8,minmax(0,1fr))] gap-y-1">
           <span />

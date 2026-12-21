@@ -78,21 +78,21 @@ function CachePanel({ name, cache, access, cycle, memoryCycles }: { name: string
 
   return (
     <Section title={name} className="min-h-[420px] md:min-h-0" bodyClassName="flex flex-col overflow-hidden"
-             actions={<span className="num text-2xs text-fg-3">{kib(cache.size)} · {cache.block} B blocks · {kind} · {cache.replacement.toUpperCase()} · {cache.write}</span>}>
+             actions={<span className="num text-2xs text-fg-2">{kib(cache.size)} · {cache.block} B blocks · {kind} · {cache.replacement.toUpperCase()} · {cache.write}</span>}>
       <AccessCard cache={cache} access={access} memoryCycles={memoryCycles} />
-      <div className="num flex h-7 shrink-0 items-center border-y border-line bg-elevated text-2xs text-fg-3">
+      <div className="num flex h-7 shrink-0 items-center border-y border-line bg-elevated text-2xs text-fg-2">
         <span className="w-14 shrink-0 px-3">set</span>
         {Array.from({ length: Math.min(cache.ways, 8) }, (_, w) => <span key={w} className="min-w-28 flex-1 px-2">way {w}</span>)}
         {cache.ways > 8 && <span className="px-2">+{cache.ways - 8} more →</span>}
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto scroll-thin">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
         <div className="relative" style={{ height: rows.getTotalSize(), minWidth: 56 + cache.ways * 112 }}>
           {rows.getVirtualItems().map((v) => {
             const s = v.index
             const here = access?.set === s
             return (
               <div key={s} className={cn('absolute inset-x-0 flex items-stretch border-b border-line-subtle', here && 'bg-hover')} style={{ top: v.start, height: ROW_H }}>
-                <span className={cn('num flex w-14 shrink-0 items-center px-3 text-2xs', here ? 'text-fg' : 'text-fg-3')}>{s}</span>
+                <span className={cn('num flex w-14 shrink-0 items-center px-3 text-2xs', here ? 'text-fg' : 'text-fg-2')}>{s}</span>
                 {Array.from({ length: cache.ways }, (_, w) => {
                   const i = s * cache.ways + w
                   const [valid, dirty, tag] = cache.lines[i]
@@ -106,10 +106,10 @@ function CachePanel({ name, cache, access, cycle, memoryCycles }: { name: string
                       {valid ? (
                         <>
                           <span className="text-fg">{short(tag)}</span>
-                          <span className="truncate text-fg-3">{short((tag * cache.sets + s) * cache.block)}</span>
+                          <span className="truncate text-fg-2">{short((tag * cache.sets + s) * cache.block)}</span>
                           <span className="ml-auto flex items-center gap-1">
                             {dirty && <span className="rounded-[3px] bg-tamber-bg px-1 text-[10px] text-tamber">D</span>}
-                            {cache.ways > 1 && <span className="text-[10px] text-fg-3" title={order[i] === 1 ? 'next victim' : `replacement order ${order[i]}`}>
+                            {cache.ways > 1 && <span className="text-[10px] text-fg-2" title={order[i] === 1 ? 'next victim' : `replacement order ${order[i]}`}>
                               {order[i] === 1 && cache.lines.slice(s * cache.ways, s * cache.ways + cache.ways).every((l) => l[0]) ? 'next' : `#${order[i]}`}
                             </span>}
                           </span>
@@ -131,7 +131,7 @@ function CachePanel({ name, cache, access, cycle, memoryCycles }: { name: string
 function AccessCard({ cache, access, memoryCycles }: { cache: CacheState; access?: CacheAccess; memoryCycles: number }) {
   const tagBits = 32 - cache.indexBits - cache.offsetBits
   if (!access)
-    return <p className="shrink-0 px-3 py-3 text-xs text-fg-3">No access this cycle.</p>
+    return <p className="shrink-0 px-3 py-3 text-xs text-fg-2">No access this cycle.</p>
   const fields: [string, number, string, string][] = [
     ['tag', tagBits, short(access.tag), 'bg-tblue-bg text-tblue'],
     ...(cache.indexBits ? [['set', cache.indexBits, String(access.set), 'bg-tpurple-bg text-tpurple'] as [string, number, string, string]] : []),
@@ -143,8 +143,8 @@ function AccessCard({ cache, access, memoryCycles }: { cache: CacheState; access
         <Pill tone={access.hit ? 'green' : 'red'}>{access.hit ? 'hit' : 'miss'}</Pill>
         <span className="text-fg-2">{access.write ? 'store to' : 'read of'}</span>
         <span className="num text-fg">{hex(access.vaddr)}</span>
-        <span className="num text-fg-3" title="Caches use physical addresses: frame × page size + offset">physical {hex(access.addr)}</span>
-        <span className="num ml-auto text-fg-3">{access.cycles ? `+${access.cycles} cycles` : 'no stall'}</span>
+        <span className="num text-fg-2" title="Caches use physical addresses: frame × page size + offset">physical {hex(access.addr)}</span>
+        <span className="num ml-auto text-fg-2">{access.cycles ? `+${access.cycles} cycles` : 'no stall'}</span>
       </div>
       <div className="flex overflow-hidden rounded border border-line text-center" aria-label="Address fields">
         {fields.map(([name, bits, value, cls]) => (
@@ -154,7 +154,7 @@ function AccessCard({ cache, access, memoryCycles }: { cache: CacheState; access
           </div>
         ))}
       </div>
-      <p className="text-2xs leading-4 text-fg-3">
+      <p className="text-2xs leading-4 text-fg-2">
         {access.hit ? `Found in set ${access.set}, way ${access.way}.`
           : access.allocated ? <>Block loaded into set {access.set}, way {access.way} ({memoryCycles} cycles)
               {access.evicted && <>, replacing {short(access.evictedAddr ?? 0)}{access.writeback ? <span className="text-tamber"> (dirty: written back first, {memoryCycles} cycles)</span> : ' (clean)'}</>}.</>

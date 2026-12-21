@@ -20,7 +20,7 @@ function Anchor({ id }: { id: string }) {
 /** A table that scrolls sideways on narrow screens instead of squeezing its columns. */
 export function Table({ head, rows }: { head: ReactNode[]; rows: ReactNode[][] }) {
   return (
-    <div className="-mx-4 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
+    <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
       <table className="doc-table">
         <thead><tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>

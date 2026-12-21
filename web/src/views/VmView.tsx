@@ -90,8 +90,8 @@ function Frames({ vm, prev, regionOf }: { vm: VmDetail; prev: VmDetail | null; r
         if (!f.allocated)
           return (
             <div key={i} className="flex h-[74px] flex-col rounded border border-dashed border-line px-2 py-1.5">
-              <span className="num text-2xs text-fg-3">F{i}</span>
-              <span className="m-auto text-2xs text-fg-3">free</span>
+              <span className="num text-2xs text-fg-2">F{i}</span>
+              <span className="m-auto text-2xs text-fg-2">free</span>
             </div>
           )
         const before = prev?.frames[i]
@@ -104,7 +104,7 @@ function Frames({ vm, prev, regionOf }: { vm: VmDetail; prev: VmDetail | null; r
                  loaded ? 'flash-bad border-tred/50' : victim === i ? 'border-tamber/60' : 'border-line')}
                title={victim === i ? 'next victim if a page must be evicted' : undefined}>
             <div className="flex items-center gap-1.5">
-              <span className="num text-2xs text-fg-3">F{i}</span>
+              <span className="num text-2xs text-fg-2">F{i}</span>
               {multi && <Pill tone={pidTone(f.pid!)}>P{f.pid}</Pill>}
               <span className={cn('text-2xs capitalize', TONE[REGION_TONE[region] ?? 'slate'].text)}>{region}</span>
               <span className="ml-auto flex gap-0.5">
@@ -113,7 +113,7 @@ function Frames({ vm, prev, regionOf }: { vm: VmDetail; prev: VmDetail | null; r
               </span>
             </div>
             <div className="num mt-1 text-[13px] text-fg">{shortHex(f.vpn! * vm.pageSize)}</div>
-            <div className="num mt-auto flex text-2xs text-fg-3">
+            <div className="num mt-auto flex text-2xs text-fg-2">
               {meta}
               {victim === i && <span className="ml-auto text-tamber">next victim</span>}
             </div>
@@ -129,7 +129,7 @@ function Tlb({ entries, prev, pageSize }: { entries: TlbEntry[]; prev?: TlbEntry
   const ages = new Map(entries.map((e, i) => ({ e, i })).filter((x) => x.e.valid)
     .sort((a, b) => (b.e.stamp ?? 0) - (a.e.stamp ?? 0)).map((x, r) => [x.i, r + 1]))
   return (
-    <div className="min-h-0 flex-1 overflow-auto scroll-thin">
+    <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-separate border-spacing-0">
         <thead className="sticky top-0">
           <tr>
@@ -145,7 +145,7 @@ function Tlb({ entries, prev, pageSize }: { entries: TlbEntry[]; prev?: TlbEntry
             const hit = !!p && e.valid && !filled && (e.stamp ?? 0) > (p.stamp ?? 0)
             return (
               <tr key={`${i}-${e.stamp ?? 0}-${e.valid}`} className={cn(filled || invalidated ? 'flash-bad' : hit && 'flash-write')}>
-                <td className={cn(td, 'num text-right text-fg-3')}>{i}</td>
+                <td className={cn(td, 'num text-right text-fg-2')}>{i}</td>
                 <td className={cn(td, 'num', !e.valid && 'text-fg-3')}>{e.valid ? e.pid : '–'}</td>
                 <td className={cn(td, 'num', !e.valid && 'text-fg-3')} title={e.valid ? `page ${shortHex(e.vpn! * pageSize)}` : undefined}>{e.valid ? shortHex(e.vpn!) : '–'}</td>
                 <td className={cn(td, 'num', !e.valid && 'text-fg-3')}>{e.valid ? e.frame : '–'}</td>
@@ -186,9 +186,9 @@ function PageTable({ vm, regionOf }: { vm: VmDetail; regionOf: (pid: number, vpn
                )}
                <Segmented label="Pages shown" value={filter} onChange={setFilter}
                           options={[{ value: 'all', label: 'All valid' }, { value: 'present', label: 'Present only' }]} />
-               <span className="num text-2xs text-fg-3">{proc?.pages.filter((p) => p.present).length ?? 0} / {proc?.pages.length ?? 0} resident</span>
+               <span className="num text-2xs text-fg-2">{proc?.pages.filter((p) => p.present).length ?? 0} / {proc?.pages.length ?? 0} resident</span>
              </>}>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto scroll-thin">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
         <div className={cn('sticky top-0 z-10 grid min-w-[640px]', COLS)}>
           {['VPN', 'Region', 'Present', 'Frame', 'Perms', 'Dirty', 'Ref', ''].map((h, i) => <div key={i} className={cn(th, 'flex items-center')}>{h}</div>)}
         </div>

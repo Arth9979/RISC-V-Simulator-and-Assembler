@@ -26,7 +26,7 @@ export function PipelineView({ cycle, history, singleCycle, proc, regions, radix
   const compact = useMedia(COMPACT)
   const stages = (
     <Section title={singleCycle ? 'Single-cycle CPU' : 'Stages'} className="h-full"
-             actions={cycle && <span className="num text-2xs text-fg-3">cycle {cycle.cycle.toLocaleString()}</span>}>
+             actions={cycle && <span className="num text-2xs text-fg-2">cycle {cycle.cycle.toLocaleString()}</span>}>
       {!cycle ? (
         <EmptyState icon={Cpu} title="Pipeline idle">Press Step (F10) to advance one clock cycle, or Run (F5) to execute to the end.</EmptyState>
       ) : (
@@ -42,12 +42,12 @@ export function PipelineView({ cycle, history, singleCycle, proc, regions, radix
              actions={<div className="flex items-center gap-2">{picker}<Segmented label="Register format" value={radix} onChange={onRadix}
                                  options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} /></div>}>
       {proc ? <Registers registers={proc.registers} pc={proc.pc} radix={radix} cycle={cycle?.cycle ?? 0} regions={regions} onShowAddress={onShowAddress} />
-        : <p className="p-3 text-xs text-fg-3">Registers appear once the program starts.</p>}
+        : <p className="p-3 text-xs text-fg-2">Registers appear once the program starts.</p>}
     </Section>
   )
   const diagram = (
     <Section title="Timing diagram" className="h-full" bodyClassName="overflow-hidden"
-             actions={<span className="num text-2xs text-fg-3">{history.length.toLocaleString()} cycles recorded · scroll for earlier ones</span>}>
+             actions={<span className="num text-2xs text-fg-2">{history.length.toLocaleString()} cycles recorded · scroll for earlier ones</span>}>
       <Diagram history={history} labelWidth={compact ? 140 : undefined} />
     </Section>
   )
@@ -72,7 +72,7 @@ function SingleCycle({ cycle }: { cycle: Cycle }) {
       {s.valid ? (
         <div className="mt-1 flex items-center gap-2">
           <code className="text-[13px]">{s.text ?? s.trap}</code>
-          <span className="num text-2xs text-fg-3">{shortHex(s.pc!)}</span>
+          <span className="num text-2xs text-fg-2">{shortHex(s.pc!)}</span>
           {s.trap && <Pill tone="red">{s.trap}</Pill>}
         </div>
       ) : <span className="text-xs text-fg-3">–</span>}
@@ -82,7 +82,7 @@ function SingleCycle({ cycle }: { cycle: Cycle }) {
 
 export function Stages({ cycle }: { cycle: Cycle }) {
   return (
-    <div className="-mx-1 overflow-x-auto px-1 scroll-thin">
+    <div className="-mx-1 overflow-x-auto px-1">
     <div className="grid min-w-[520px] grid-cols-5 gap-2">
       {STAGES.map((st) => {
         const s = cycle.stages[st]
@@ -93,7 +93,7 @@ export function Stages({ cycle }: { cycle: Cycle }) {
           return (
             <div key={st} className="flex min-h-[92px] flex-col rounded-md border border-dashed border-line px-2.5 py-2">
               <StageLabel st={st} tone={tone.text} muted />
-              <span className="m-auto text-2xs text-fg-3">bubble</span>
+              <span className="m-auto text-2xs text-fg-2">bubble</span>
             </div>
           )
         return (
@@ -102,10 +102,10 @@ export function Stages({ cycle }: { cycle: Cycle }) {
             <StageLabel st={st} tone={tone.text} />
             <div className={cn('flex flex-1 flex-col', squashed && 'opacity-45')}>
               <code className={cn('mt-1.5 text-xs leading-4 break-words text-fg', squashed && 'line-through')}>{s.text ?? s.trap}</code>
-              <span className="num mt-0.5 text-2xs text-fg-3">{shortHex(s.pc!)}</span>
+              <span className="num mt-0.5 text-2xs text-fg-2">{shortHex(s.pc!)}</span>
             </div>
             <div className="flex flex-wrap gap-1 pt-1.5 empty:hidden">
-              {held && <Pill tone="amber">stalled</Pill>}
+              {held && <Pill><span className="hatch-stall size-2 rounded-[1px]" aria-hidden />stalled</Pill>}
               {squashed && <Pill tone="red">squashed</Pill>}
               {s.mispredicted && <Pill tone="red">mispredicted</Pill>}
               {s.trap && <Pill tone="red">{s.trap}</Pill>}
@@ -123,7 +123,7 @@ function StageLabel({ st, tone, muted }: { st: StageName; tone: string; muted?: 
   return (
     <div className="flex items-baseline gap-1.5">
       <span className={cn('num text-2xs font-semibold', muted ? 'text-fg-3' : tone)}>{st}</span>
-      <span className="truncate text-2xs text-fg-3">{STAGE_TITLE[st]}</span>
+      <span className="truncate text-2xs text-fg-2">{STAGE_TITLE[st]}</span>
     </div>
   )
 }
@@ -137,11 +137,11 @@ export function Activity({ cycle }: { cycle: Cycle }) {
       text: `${cycle.mem.size} byte${cycle.mem.size > 1 ? 's' : ''} at ${shortHex(cycle.mem.addr)} = ${shortHex(cycle.mem.value)}` })
   for (const [k, a] of [['I-cache', cycle.cache?.i], ['D-cache', cycle.cache?.d]] as const)
     if (a && !a.hit) rows.push({ tone: 'red', label: 'Miss', text: `${k} miss at ${shortHex(a.addr)}: +${a.cycles} cycles${a.writeback ? ' (dirty block written back)' : ''}` })
-  if (cycle.stalled) rows.push({ tone: 'amber', label: 'Stall', text: 'ID waits for an operand; a bubble enters EX' })
+  if (cycle.stalled) rows.push({ tone: 'slate', label: 'Stall', text: 'ID waits for an operand; a bubble enters EX' })
   if (cycle.flushed) rows.push({ tone: 'red', label: 'Flush', text: 'mispredicted in EX: IF and ID squashed' })
   if (cycle.breakpoint) rows.push({ tone: 'amber', label: 'Break', text: `breakpoint: instruction at ${shortHex(cycle.stages.IF.pc ?? cycle.pc)} fetched; press Step or Run to continue` })
   for (const e of cycle.events) rows.push({ tone: EVENT_TONE[e.kind], label: 'Kernel', text: e.text })
-  if (rows.length === 0) return <p className="text-2xs text-fg-3">No forwarding, memory access, stall or flush this cycle.</p>
+  if (rows.length === 0) return <p className="text-2xs text-fg-2">No forwarding, memory access, stall or flush this cycle.</p>
   return (
     <ul className="space-y-1">
       {rows.map((r, i) => (
@@ -217,12 +217,12 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
   }
 
   if (history.length < 1)
-    return <p className="p-3 text-xs text-fg-3">Step or run the program to record cycles. Scroll left to see earlier ones.</p>
+    return <p className="p-3 text-xs text-fg-2">Step or run the program to record cycles. Scroll left to see earlier ones.</p>
 
   const width = labelWidth + history.length * COL_W
   return (
     <div className="relative h-full">
-      <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto scroll-thin">
+      <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto">
         <div className="relative" style={{ width, height: HEADER_H + rowsV.getTotalSize() }}>
           {/* cycle numbers */}
           <div className="sticky top-0 z-20 bg-surface" style={{ width, height: HEADER_H }}>
@@ -230,7 +230,7 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
               Instruction
             </div>
             {colsV.getVirtualItems().map((v) => (
-              <div key={v.index} className="num absolute top-0 flex h-full items-center justify-center text-2xs text-fg-3"
+              <div key={v.index} className="num absolute top-0 flex h-full items-center justify-center text-2xs text-fg-2"
                    style={{ left: labelWidth + v.start, width: COL_W }}>
                 {history[v.index].cycle}
               </div>
@@ -246,10 +246,11 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
                   <code className="truncate text-2xs text-fg-2" title={r.text}>{r.text}</code>
                 </div>
                 {r.cells.map((c) => {
-                  const tone = c.held ? TONE.amber : c.squashed ? TONE.red : TONE[STAGE_TONE[c.st]]
+                  const tone = c.squashed ? TONE.red : TONE[STAGE_TONE[c.st]]
                   return (
-                    <div key={c.col} title={c.held ? 'stalled in ID' : c.squashed ? 'squashed' : `cycle ${history[c.col].cycle}: ${STAGE_TITLE[c.st]}`}
-                         className={cn('num absolute top-px flex items-center justify-center text-2xs font-semibold', tone.soft, tone.text, c.squashed && 'line-through')}
+                    <div key={c.col} title={c.held ? `cycle ${history[c.col].cycle}: stalled in ID` : c.squashed ? 'squashed' : `cycle ${history[c.col].cycle}: ${STAGE_TITLE[c.st]}`}
+                         className={cn('num absolute top-px flex items-center justify-center text-2xs font-semibold',
+                           c.held ? 'hatch-stall bg-surface text-fg' : [tone.soft, tone.text], c.squashed && 'line-through')}
                          style={{ left: labelWidth + c.col * COL_W + 1, width: COL_W - 2, height: ROW_H - 2 }}>
                       {c.st}
                     </div>
@@ -294,7 +295,7 @@ function Registers({ registers, pc, radix, cycle, regions, onShowAddress }:
         return (
           <div key={changed ? `${r}-${cycle}` : r}
                className={cn('flex h-5 items-center border-b border-line-subtle px-3 last:border-0', changed && 'flash-change')}>
-            <span className="num w-9 text-fg-3">x{r}</span>
+            <span className="num w-9 text-fg-2">x{r}</span>
             <span className="w-10 text-fg-2">{ABI[r]}</span>
             {isAddress(v) ? (
               <button type="button" onClick={() => onShowAddress(v)} title="Show this address in Memory"

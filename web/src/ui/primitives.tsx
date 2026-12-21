@@ -37,13 +37,18 @@ export function Button({ variant = 'default', icon: Icon, size = 'md', className
   )
 }
 
-export function IconButton({ icon: Icon, label, className, ...rest }: ComponentProps<'button'> & { icon: LucideIcon; label: string }) {
+// Icon-only: the label is both the accessible name and the tooltip (`tip` adds a shortcut or detail to the tooltip only).
+export function IconButton({ icon: Icon, label, tip, size = 'md', className, ...rest }:
+  ComponentProps<'button'> & { icon: LucideIcon; label: string; tip?: ReactNode; size?: 'sm' | 'md' }) {
   return (
-    <button type="button" aria-label={label} title={label}
-            className={cn('inline-flex size-7 shrink-0 items-center justify-center rounded text-fg-2 transition-colors hover:bg-hover hover:text-fg', className)}
-            {...rest}>
-      <Icon className="size-4" strokeWidth={1.75} aria-hidden />
-    </button>
+    <Tip content={tip ?? label}>
+      <button type="button" aria-label={label}
+              className={cn('inline-flex shrink-0 items-center justify-center rounded text-fg-2 transition-colors hover:bg-hover hover:text-fg',
+                size === 'md' ? 'size-7' : 'size-5', className)}
+              {...rest}>
+        <Icon className={size === 'md' ? 'size-4' : 'size-3'} strokeWidth={1.75} aria-hidden />
+      </button>
+    </Tip>
   )
 }
 
@@ -56,7 +61,7 @@ export function Section({ title, actions, children, className, bodyClassName }:
         <h3 className="shrink-0 text-xs font-medium text-fg-2">{title}</h3>
         {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
       </header>
-      <div className={cn('min-h-0 flex-1 overflow-auto scroll-thin', bodyClassName)}>{children}</div>
+      <div className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}>{children}</div>
     </section>
   )
 }
@@ -95,7 +100,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
                       className="inline-flex shrink-0 rounded border border-line bg-canvas p-px">
       {options.map((o) => (
         <ToggleGroup.Item key={o.value} value={o.value} title={o.title}
-          className={cn('rounded-[3px] font-medium whitespace-nowrap text-fg-3 transition-colors hover:text-fg',
+          className={cn('rounded-[3px] font-medium whitespace-nowrap text-fg-2 transition-colors hover:text-fg',
             size === 'sm' ? 'h-5 px-2 text-xs' : 'h-6 px-2.5 text-[13px]',
             'data-[state=on]:bg-hover data-[state=on]:text-fg')}>
           {o.label}
@@ -123,13 +128,20 @@ export function Tip({ content, children }: { content: ReactNode; children: React
     <TooltipPrimitive.Root delayDuration={350}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Content sideOffset={6}
-          className="z-50 max-w-xs rounded border border-line bg-elevated px-2 py-1 text-xs text-fg">
+        <TooltipPrimitive.Content sideOffset={6} collisionPadding={8}
+          className="z-50 max-w-xs rounded-md border border-line bg-hover px-2 py-1.5 text-xs leading-4 text-fg shadow-lg shadow-black/20">
           {content}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
   )
+}
+
+// Dialogs focus their own panel when they open (not the first button, which would pop up its tooltip);
+// Tab still moves into the controls.
+const focusPanel = (e: Event) => {
+  e.preventDefault()
+  ;(e.currentTarget as HTMLElement | null)?.focus()
 }
 
 // ---------------------------------------------------------------- drawer (slide-over)
@@ -139,7 +151,7 @@ export function Drawer({ open, onOpenChange, title, children, footer }:
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/50" />
-        <DialogPrimitive.Content aria-describedby={undefined}
+        <DialogPrimitive.Content aria-describedby={undefined} onOpenAutoFocus={focusPanel}
           className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[520px] flex-col border-l border-line bg-surface focus:outline-none">
           <header className="flex h-11 shrink-0 items-center border-b border-line px-4">
             <DialogPrimitive.Title className="text-[13px] font-semibold">{title}</DialogPrimitive.Title>
@@ -147,7 +159,7 @@ export function Drawer({ open, onOpenChange, title, children, footer }:
               <IconButton icon={X} label="Close" className="ml-auto" />
             </DialogPrimitive.Close>
           </header>
-          <div className="min-h-0 flex-1 overflow-auto scroll-thin">{children}</div>
+          <div className="min-h-0 flex-1 overflow-auto">{children}</div>
           {footer}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
@@ -162,7 +174,7 @@ export function Modal({ open, onOpenChange, title, children, footer, width = 'ma
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/50" />
-        <DialogPrimitive.Content aria-describedby={undefined}
+        <DialogPrimitive.Content aria-describedby={undefined} onOpenAutoFocus={focusPanel}
           className={cn('fixed top-1/2 left-1/2 z-50 w-[calc(100%-32px)] -translate-x-1/2 -translate-y-1/2 rounded-md border border-line bg-surface focus:outline-none', width)}>
           <header className="flex h-11 items-center border-b border-line px-4">
             <DialogPrimitive.Title className="text-[13px] font-semibold">{title}</DialogPrimitive.Title>
@@ -170,7 +182,7 @@ export function Modal({ open, onOpenChange, title, children, footer, width = 'ma
               <IconButton icon={X} label="Close" className="ml-auto" />
             </DialogPrimitive.Close>
           </header>
-          <div className="max-h-[70vh] overflow-auto px-4 py-3 scroll-thin">{children}</div>
+          <div className="max-h-[70vh] overflow-auto px-4 py-3">{children}</div>
           {footer && <footer className="flex justify-end gap-2 border-t border-line px-4 py-2.5">{footer}</footer>}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
@@ -188,7 +200,7 @@ export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNo
     <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2">
       <div className="truncate text-2xs text-fg-2">{label}</div>
       <div className={cn('num mt-0.5 truncate text-lg leading-6 font-medium', tone ? TONE[tone].text : 'text-fg')}>{value}</div>
-      {sub && <div className="num truncate text-2xs text-fg-3">{sub}</div>}
+      {sub && <div className="num truncate text-2xs text-fg-2">{sub}</div>}
     </div>
   )
 }
@@ -197,7 +209,7 @@ export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNo
 export function EmptyState({ icon: Icon, title, children, action }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
-      <Icon className="size-5 text-fg-3" strokeWidth={1.5} aria-hidden />
+      <Icon className="size-5 text-fg-2" strokeWidth={1.5} aria-hidden />
       <div className="text-[13px] font-medium text-fg">{title}</div>
       {children && <div className="max-w-sm text-xs leading-5 text-fg-2">{children}</div>}
       {action && <div className="mt-2">{action}</div>}

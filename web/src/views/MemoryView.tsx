@@ -132,12 +132,12 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
                     className={cn('h-6 rounded border px-2 text-xs font-medium capitalize transition-colors disabled:opacity-35',
                       view.name === n ? 'border-line-strong bg-hover text-fg' : 'border-line bg-elevated text-fg-2 hover:text-fg')}>
               {n}
-              {v && <span className={cn('num ml-1.5 text-2xs', 'text-fg-3')}>{shortHex(v.start)}</span>}
+              {v && <span className={cn('num ml-1.5 text-2xs', 'text-fg-2')}>{shortHex(v.start)}</span>}
             </button>
           ))}
         </div>
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-2" aria-hidden />
           <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()}
                  placeholder="0x10000040 or label" aria-label="Go to address or label"
                  className={cn('control num w-48 pl-7', bad && 'border-tred')} />
@@ -149,7 +149,7 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
                      options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'ascii', label: 'ASCII' }]} />
         </div>
       </div>
-      <div className="flex items-center gap-2 border-b border-line-subtle px-3 py-1 text-2xs text-fg-3">
+      <div className="flex items-center gap-2 border-b border-line-subtle px-3 py-1 text-2xs text-fg-2">
         <span className="font-medium text-fg-2 capitalize">{view.name}</span>
         <span className="num">{shortHex(view.start)} – {shortHex(view.end - 1)}</span>
         <span className="num">({(view.end - view.start).toLocaleString()} bytes)</span>
@@ -158,7 +158,7 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
           <span className="flex items-center gap-1"><span className="size-2 rounded-xs bg-tgreen" />written this cycle</span>
         </span>
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto scroll-thin">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
         <div className={cn('sticky top-0 z-10 grid min-w-max', gridCols)}>
           <div className={cn(th, 'flex items-center')}>Address</div>
           {Array.from({ length: cellsPerRow }, (_, i) => (
@@ -175,7 +175,7 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
               <div key={row} className={cn('absolute inset-x-0 grid items-center border-b border-line-subtle text-xs', gridCols, ptr && 'bg-elevated')}
                    style={{ top: it.start, height: it.size }}>
                 <div className="flex items-center gap-1.5 px-2">
-                  <span className="num text-fg-3">{hex8(row)}</span>
+                  <span className="num text-fg-2">{hex8(row)}</span>
                   {ptr?.map((p) => <Pill key={p.label} tone={p.tone}>{p.label}</Pill>)}
                 </div>
                 {Array.from({ length: cellsPerRow }, (_, c) => {
@@ -197,7 +197,7 @@ export function MemoryView({ fetch, regions, symbols, pc, sp, brk, access, cycle
                     </div>
                   )
                 })}
-                <div className="num px-2 tracking-wider text-fg-3">
+                <div className="num px-2 tracking-wider text-fg-2">
                   {bytes.map((b) => (b === undefined ? ' ' : ascii(b))).join('')}
                 </div>
               </div>

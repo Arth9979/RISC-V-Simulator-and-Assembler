@@ -143,7 +143,7 @@ export function ProcessesView(p: Props) {
         <Kpi label={info.slice} value={options.quantum.toLocaleString()} sub={info.sliceHint} />
       </div>
 
-      <Section title="Processes" className="shrink-0" bodyClassName="overflow-x-auto scroll-thin"
+      <Section title="Processes" className="shrink-0" bodyClassName="overflow-x-auto"
                actions={<Segmented label="Scheduler" value={options.scheduler} onChange={p.onScheduler}
                                    options={SCHEDULERS.map((s) => ({ value: s.id, label: s.short }))} />}>
         <table className="w-full min-w-[820px] text-xs">
@@ -183,20 +183,20 @@ export function ProcessesView(p: Props) {
                     <NiceInput value={f.nice} onChange={(v) => p.onNice(i, v)} label={`Nice value of P${pid}`}
                                muted={!info.usesNice} />
                   </td>
-                  <td className={td}>{x ? <StateCell proc={x} /> : <span className="text-fg-3">not started</span>}</td>
+                  <td className={td}>{x ? <StateCell proc={x} /> : <span className="text-fg-2">not started</span>}</td>
                   {sched === 'mlfq' && (
                     <td className={td}>
                       {s && x?.state !== 'terminated' && (
                         <span className="flex items-center gap-2">
                           <Pill tone={(s.level ?? 0) === 0 ? 'blue' : (s.level ?? 0) === 1 ? 'purple' : 'slate'}>Q{s.level ?? 0}</Pill>
-                          <span className="num text-fg-3">{(s.used ?? 0).toLocaleString()} / {(options.quantum * 2 ** (s.level ?? 0)).toLocaleString()}</span>
+                          <span className="num text-fg-2">{(s.used ?? 0).toLocaleString()} / {(options.quantum * 2 ** (s.level ?? 0)).toLocaleString()}</span>
                         </span>
                       )}
                     </td>
                   )}
                   <td className={cn(td, 'num text-right')}>{x ? x.instructions.toLocaleString() : ''}</td>
                   <td className={cn(td, 'num text-right')}>
-                    {s && <>{s.runCycles.toLocaleString()} <span className="text-fg-3">{cycles ? `${((100 * s.runCycles) / cycles).toFixed(0)}%` : ''}</span></>}
+                    {s && <>{s.runCycles.toLocaleString()} <span className="text-fg-2">{cycles ? `${((100 * s.runCycles) / cycles).toFixed(0)}%` : ''}</span></>}
                   </td>
                   {weighted && (
                     <td className={cn(td, 'num text-right text-fg-2')} title={`weight ${niceWeight(f.nice)} of ${totalWeight}`}>
@@ -205,7 +205,7 @@ export function ProcessesView(p: Props) {
                   )}
                   {weighted && <td className={cn(td, 'num text-right')}>{s ? decimal(s.vruntime) : ''}</td>}
                   {sched === 'eevdf' && (
-                    <td className={cn(td, 'num text-right', s && x?.state !== 'terminated' && ((s.lag ?? 0) >= 0 ? 'text-tgreen' : 'text-fg-3'))}
+                    <td className={cn(td, 'num text-right', s && x?.state !== 'terminated' && ((s.lag ?? 0) >= 0 ? 'text-tgreen' : 'text-fg-2'))}
                         title={s && x?.state !== 'terminated' ? ((s.lag ?? 0) >= 0 ? 'eligible' : 'not eligible: it has had more than its share') : undefined}>
                       {s && x?.state !== 'terminated' ? `${(s.lag ?? 0) > 0 ? '+' : ''}${decimal(s.lag ?? 0)}` : ''}
                     </td>
@@ -229,7 +229,7 @@ export function ProcessesView(p: Props) {
           </tbody>
         </table>
         {started && live > 1 && (
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-subtle px-2 py-1.5 text-2xs text-fg-3">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-subtle px-2 py-1.5 text-2xs text-fg-2">
             <span>Ready, next to run first:</span>
             {order.length
               ? order.map((pid, i) => (
@@ -244,8 +244,8 @@ export function ProcessesView(p: Props) {
         )}
       </Section>
 
-      <Section title="Schedule" className="min-h-[220px] md:min-h-0 md:flex-1" bodyClassName="overflow-auto scroll-thin"
-               actions={started && <span className="num text-2xs text-fg-3">{segments.filter((s) => s.pid).length.toLocaleString()} turns · {cycles.toLocaleString()} cycles</span>}>
+      <Section title="Schedule" className="min-h-[220px] md:min-h-0 md:flex-1" bodyClassName="overflow-auto"
+               actions={started && <span className="num text-2xs text-fg-2">{segments.filter((s) => s.pid).length.toLocaleString()} turns · {cycles.toLocaleString()} cycles</span>}>
         {started ? (
           <div className="space-y-4 p-3">
             <Timeline processes={processes} segments={segments} asleep={asleep} events={events} cycles={cycles} />
@@ -284,9 +284,9 @@ function StateCell({ proc }: { proc: ProcessState }) {
   if (proc.state === 'running') return <Pill tone="blue">running</Pill>
   if (proc.state === 'ready') return <Pill>ready</Pill>
   if (proc.state === 'sleeping')
-    return <span className="flex items-center gap-2"><Pill tone="teal">sleeping</Pill>{proc.sched.wakeAt !== undefined && <span className="num text-fg-3">until {proc.sched.wakeAt.toLocaleString()}</span>}</span>
-  if (proc.reason === 'exit') return <span className="flex items-center gap-2"><Pill tone="green">exited</Pill><span className="num text-fg-3">code {proc.exitCode}</span></span>
-  return <span className="flex min-w-0 items-center gap-2"><Pill tone="red">killed</Pill><span className="truncate text-fg-3" title={proc.reason}>{proc.reason}</span></span>
+    return <span className="flex items-center gap-2"><Pill tone="teal">sleeping</Pill>{proc.sched.wakeAt !== undefined && <span className="num text-fg-2">until {proc.sched.wakeAt.toLocaleString()}</span>}</span>
+  if (proc.reason === 'exit') return <span className="flex items-center gap-2"><Pill tone="green">exited</Pill><span className="num text-fg-2">code {proc.exitCode}</span></span>
+  return <span className="flex min-w-0 items-center gap-2"><Pill tone="red">killed</Pill><span className="truncate text-fg-2" title={proc.reason}>{proc.reason}</span></span>
 }
 
 /** 1, 2, 5 x 10^k: about six labelled ticks across the run. */
@@ -368,12 +368,12 @@ function Timeline({ processes, segments, asleep, events, cycles }:
         </div>
         <div className="relative mt-1 h-4">
           {ticks(cycles).map((t) => (
-            <span key={t} className="num absolute -translate-x-1/2 text-[10px] text-fg-3 first:translate-x-0" style={{ left: `${x(t)}%` }}>
+            <span key={t} className="num absolute -translate-x-1/2 text-[10px] text-fg-2 first:translate-x-0" style={{ left: `${x(t)}%` }}>
               {t.toLocaleString()}
             </span>
           ))}
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-fg-3">
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-fg-2">
           <span className="flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-fg-3/60" />holds the CPU</span>
           {asleep.length > 0 && <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded-full bg-fg-3/60" />asleep</span>}
           {idle.length > 0 && <span className="flex items-center gap-1.5"><span className="h-3 w-4 rounded-sm bg-line-subtle" />CPU idle</span>}

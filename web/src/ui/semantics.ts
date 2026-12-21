@@ -1,11 +1,13 @@
 // One colour per meaning, used by every view (values per theme live in index.css):
 //   blue    fetch (IF), reads, active
 //   green   decode (ID), hits, writes, taken / correct
-//   amber   execute (EX), stalls, dirty pages, warnings
+//   amber   execute (EX); off the pipeline views also dirty pages/blocks, evictions, breakpoints and warnings
 //   purple  memory (MEM)
 //   pink    forwarding (bypass paths)
 //   teal    write back (WB)
 //   red     flushes, mispredictions, page faults, traps, kills
+// Stalls have no colour: they are neutral diagonal hatching (.hatch-stall in CSS, #dp-stall in the datapath SVG)
+// with neutral text, so a stall can never be mistaken for an instruction in EX.
 import type { EventKind, StageName } from '../sim/types'
 
 export type Tone = 'blue' | 'green' | 'amber' | 'purple' | 'pink' | 'teal' | 'red' | 'slate'

@@ -27,11 +27,11 @@ export function AnalyticsView({ state, predictor, cycle, pipelined, forwarding }
         <Kpi label="Instructions retired" value={fmt(s.instructions)} />
         <Kpi label="CPI" value={s.instructions ? s.cpi.toFixed(3) : '–'} sub="cycles / instruction" />
         <Kpi label="IPC" value={s.cycles && s.instructions ? (s.instructions / s.cycles).toFixed(3) : '–'} sub="instructions / cycle" />
-        <Kpi label="Stall cycles" value={fmt(stalls)} sub={`${pct(stalls, s.cycles)} of all cycles`} tone={stalls ? 'amber' : undefined} />
+        <Kpi label="Stall cycles" value={fmt(stalls)} sub={`${pct(stalls, s.cycles)} of all cycles`} />
       </div>
       <div className="md:min-h-0 md:flex-1">
         <Split id="analytics" initial={0.5} minFirst={320} minSecond={320}>
-          <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto scroll-thin">
+          <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto">
             <Mix state={state} />
             <Hazards state={state} pipelined={pipelined} forwarding={forwarding} />
             {state.vm && <VmSummary state={state} />}
@@ -71,11 +71,11 @@ function Mix({ state }: { state: MachineState }) {
                 <td className={cn(td, 'pl-0')}>
                   <span className="inline-flex items-center gap-2">
                     <span className={cn('size-2 rounded-[2px]', TONE[m.tone].bar)} aria-hidden />
-                    <span className={m.value ? 'text-fg' : 'text-fg-3'}>{m.label}</span>
+                    <span className={m.value ? 'text-fg' : 'text-fg-2'}>{m.label}</span>
                   </span>
                 </td>
                 <td className={cn(td, 'num text-right', m.value ? 'text-fg' : 'text-fg-3')}>{fmt(m.value)}</td>
-                <td className={cn(td, 'num w-16 pr-0 text-right text-fg-3')}>{pct(m.value, s.instructions)}</td>
+                <td className={cn(td, 'num w-16 pr-0 text-right text-fg-2')}>{pct(m.value, s.instructions)}</td>
               </tr>
             ))}
           </tbody>
@@ -92,8 +92,8 @@ function Hazards({ state, pipelined, forwarding }: { state: MachineState; pipeli
       {pipelined ? (
         <table className="w-full">
           <tbody>
-            <Row label="Load-use stalls" value={s.loadUseStalls} hint={forwarding ? 'cycles waiting for a load result' : 'n/a without forwarding'} tone="amber" />
-            <Row label="Data hazard stalls" value={s.rawStalls} hint={forwarding ? 'only without forwarding' : 'cycles waiting for write-back'} tone="amber" />
+            <Row label="Load-use stalls" value={s.loadUseStalls} hint={forwarding ? 'cycles waiting for a load result' : 'n/a without forwarding'} tone="slate" />
+            <Row label="Data hazard stalls" value={s.rawStalls} hint={forwarding ? 'only without forwarding' : 'cycles waiting for write-back'} tone="slate" />
             <Row label="Branch mispredictions" value={s.mispredictions} hint={`${pct(s.mispredictions, s.branches + s.jumps)} of branches and jumps`} tone="red" />
             <Row label="Flushed cycles" value={s.controlStallCycles} hint="2 per misprediction" tone="red" />
             <Row label="Forward EX/MEM → EX" value={s.forwardExMem} tone="pink" />
@@ -117,7 +117,7 @@ function Row({ label, value, hint, tone }: { label: string; value: number; hint?
           <span className={value ? 'text-fg' : 'text-fg-2'}>{label}</span>
         </span>
       </td>
-      <td className={cn(td, 'text-2xs text-fg-3')}>{hint}</td>
+      <td className={cn(td, 'text-2xs text-fg-2')}>{hint}</td>
       <td className={cn(td, 'num pr-3 text-right', value ? 'text-fg' : 'text-fg-3')}>{fmt(value)}</td>
     </tr>
   )
@@ -199,15 +199,15 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
             {control > 0 && <><div className="bg-tgreen" style={{ width: `${accuracy * 100}%` }} /><div className="flex-1 bg-tred" /></>}
           </div>
           <span className="num text-xs text-fg">{control ? `${(accuracy * 100).toFixed(1)}%` : '–'}</span>
-          <span className="num text-2xs text-fg-3">{fmt(correct)} / {fmt(control)}</span>
+          <span className="num text-2xs text-fg-2">{fmt(correct)} / {fmt(control)}</span>
         </div>
         {s.returns > 0 && (
-          <span className="num text-2xs text-fg-3" title="Returns (jalr through ra) predicted correctly">
+          <span className="num text-2xs text-fg-2" title="Returns (jalr through ra) predicted correctly">
             returns <span className="text-fg">{fmt(s.returns - s.returnMispredictions)} / {fmt(s.returns)}</span>
           </span>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto scroll-thin">
+      <div className="min-h-0 flex-1 overflow-auto">
         {gshare && predictor.pht && <Gshare predictor={predictor} active={active} cycle={cycle} />}
         {predictor.rasEntries > 0 && <ReturnStack predictor={predictor} active={active} />}
         {!hasTable ? (
@@ -235,7 +235,7 @@ function Predictor({ predictor, state, cycle, pipelined }: { predictor: Predicto
                 const counter = predictor.kind === '2bit' ? e.counter : e.counter ? 3 : 0
                 return (
                   <tr key={`${i}-${isActive ? cycle!.cycle : 0}`} className={cn(isActive && (active!.mispredicted ? 'flash-bad' : 'flash-read'))}>
-                    <td className={cn(td, 'num text-right text-fg-3')}>{i}</td>
+                    <td className={cn(td, 'num text-right text-fg-2')}>{i}</td>
                     <td className={cn(td, 'num', e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? shortHex(e.pc) : '–'}</td>
                     <td className={cn(td, 'num', e.valid ? 'text-fg' : 'text-fg-3')}>{e.valid ? shortHex(e.target) : '–'}</td>
                     {!gshare && (
@@ -276,7 +276,7 @@ function Gshare({ predictor, active, cycle }: { predictor: PredictorState; activ
         <span className="text-2xs text-fg-2">Global history</span>
         <span className="num text-xs tracking-[0.2em] text-fg" title="Outcomes of the last branches, newest on the right (1 = taken)">{bits(predictor.history ?? 0, n)}</span>
         {active?.pht !== undefined && (
-          <span className="num text-2xs text-fg-3">
+          <span className="num text-2xs text-fg-2">
             this cycle: pc/4 {bits((active.pc >>> 2) & (pht.length - 1), n)} XOR history {bits(active.history ?? 0, n)} = counter {active.pht}
           </span>
         )}
@@ -288,7 +288,7 @@ function Gshare({ predictor, active, cycle }: { predictor: PredictorState; activ
                className={cn('h-2.5 rounded-[1px]', PHT_CLASS[c], i === hit && (active!.mispredicted ? 'ring-1 ring-tred flash-bad' : 'ring-1 ring-fg flash-read'))} />
         ))}
       </div>
-      <p className="mt-1.5 text-2xs text-fg-3">
+      <p className="mt-1.5 text-2xs text-fg-2">
         {pht.length} two-bit counters, green when they predict taken. A branch's direction comes from the counter at
         its PC XOR the history; the BTB below only supplies targets.
       </p>
@@ -303,12 +303,12 @@ function ReturnStack({ predictor, active }: { predictor: PredictorState; active:
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
       <span className="text-2xs text-fg-2">Return-address stack</span>
       {predictor.ras.length === 0
-        ? <span className="text-2xs text-fg-3">empty</span>
+        ? <span className="text-2xs text-fg-2">empty</span>
         : predictor.ras.map((a, i) => (
           <span key={i} className={cn('num rounded px-1.5 text-2xs leading-[18px]', i === 0 ? 'bg-tblue-bg text-tblue' : 'bg-hover text-fg-2')}
                 title={i === 0 ? 'Top: the next return is predicted to go here' : undefined}>{shortHex(a)}</span>
         ))}
-      <span className="num text-2xs text-fg-3">{predictor.ras.length}/{predictor.rasEntries}</span>
+      <span className="num text-2xs text-fg-2">{predictor.ras.length}/{predictor.rasEntries}</span>
       {ret && <Pill tone={active!.mispredicted ? 'red' : 'green'}>{active!.fromRas ? (active!.mispredicted ? 'RETURN MISPREDICT' : 'RETURN HIT') : 'RETURN, STACK EMPTY'}</Pill>}
     </div>
   )

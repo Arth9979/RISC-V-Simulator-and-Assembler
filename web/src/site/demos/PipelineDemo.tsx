@@ -83,7 +83,7 @@ export function PipelineDemo({ tabs }: { tabs?: ReactNode }) {
       <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
         {/* source, with the stages its instructions are in */}
         <div className="border-b border-line py-2 lg:border-r lg:border-b-0">
-          <pre className="overflow-x-auto font-mono text-[12.5px] leading-6 scroll-thin">
+          <pre className="overflow-x-auto font-mono text-[12.5px] leading-6">
             {lines.map(({ n, text }) => {
               const stages = stagesByLine.get(n)
               const last = stages?.[stages.length - 1]

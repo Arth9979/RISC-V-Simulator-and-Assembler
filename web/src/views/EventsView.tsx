@@ -68,7 +68,7 @@ export function EventsView({ events, total, onJump }: Props) {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-fg-2" aria-hidden />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter events" aria-label="Filter events"
                  className="control w-44 pl-7" />
         </div>
@@ -81,7 +81,7 @@ export function EventsView({ events, total, onJump }: Props) {
                       className={cn('inline-flex h-6 items-center gap-1.5 rounded border px-2 text-xs font-medium transition-colors',
                         category === c.id ? 'border-line-strong bg-hover text-fg' : 'border-line bg-elevated text-fg-2 hover:text-fg')}>
                 {c.label}
-                <span className={cn('num text-2xs', 'text-fg-3')}>{n.toLocaleString()}</span>
+                <span className={cn('num text-2xs', 'text-fg-2')}>{n.toLocaleString()}</span>
               </button>
             )
           })}
@@ -93,11 +93,11 @@ export function EventsView({ events, total, onJump }: Props) {
         <Button size="sm" icon={Download} onClick={exportJson}>Export JSON</Button>
       </div>
       {total > events.length && (
-        <p className="border-b border-line-subtle px-3 py-1 text-2xs text-fg-3">
+        <p className="border-b border-line-subtle px-3 py-1 text-2xs text-fg-2">
           Showing the first {events.length.toLocaleString()} of {total.toLocaleString()} events.
         </p>
       )}
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto scroll-thin">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto">
         <div className={cn('sticky top-0 z-10 grid min-w-max', GRID)}>
           <div className={cn(th, 'flex items-center justify-end')}>Cycle</div>
           <div className={cn(th, 'flex items-center')}>PID</div>
@@ -115,7 +115,7 @@ export function EventsView({ events, total, onJump }: Props) {
                    style={{ top: v.start, height: v.size }}
                    onClick={clickable ? () => onJump(e.addr!) : undefined}
                    title={clickable ? 'Show this address in the Memory tab' : undefined}>
-                <span className="num px-2 text-right text-fg-3">{e.cycle.toLocaleString()}</span>
+                <span className="num px-2 text-right text-fg-2">{e.cycle.toLocaleString()}</span>
                 <span className="num px-2">{e.pid}</span>
                 <span className="px-2"><Pill tone={EVENT_TONE[e.kind]}>{EVENT_LABEL[e.kind]}</Pill></span>
                 <span className="truncate px-2 text-fg">{e.text}</span>
@@ -125,7 +125,7 @@ export function EventsView({ events, total, onJump }: Props) {
           })}
         </div>
       </div>
-      <div className="flex items-center gap-2 border-t border-line px-3 py-1 text-2xs text-fg-3">
+      <div className="flex items-center gap-2 border-t border-line px-3 py-1 text-2xs text-fg-2">
         <CountBadge>{shown.length.toLocaleString()}</CountBadge> shown
       </div>
     </div>
