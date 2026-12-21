@@ -954,6 +954,274 @@ def test_vmsim(vmsim, report, selected):
         report.check(name, [] if r.returncode == 0 else [(r.stdout + r.stderr)[-500:]])
 
 
+
+# ---------------------------------------------------------------------------------------- machine mode
+MACHINE_HEADER = """.equ CONSOLE, 0x03000000
+.equ HALT, 0x03000004
+.equ MTIMECMP, 0x02004000
+.equ MTIME, 0x0200BFF8
+"""
+
+# Traps of every kind, in machine and in user mode. The handler logs (mcause, mepc, mtval, mstatus) for
+# each, skips the instruction, and halts with the number of traps on the user's exit ecall (a7 = 10).
+TRAPS_ASM = MACHINE_HEADER + """
+.text
+        la    t0, trap
+        csrw  mtvec, t0
+t_ecall: ecall
+t_word: .word 0xffffffff
+t_csrw: csrw  cycle, t0
+        li    t0, 0x40000000
+t_load: lw    t1, 0(t0)
+        la    t0, misal
+t_store: sw   zero, 1(t0)
+        la    t0, user
+        csrw  mepc, t0
+        mret
+user:   li    a7, 0
+t_uecall: ecall
+t_ucsr: csrr  t1, mstatus
+        rdcycle s10
+        li    t0, CONSOLE
+t_ummio: sb   t0, 0(t0)
+        li    a7, 10
+t_uexit: ecall
+        j     user
+trap:   la    t5, log
+        slli  t6, s11, 4
+        add   t5, t5, t6
+        csrr  t6, mcause
+        sw    t6, 0(t5)
+        csrr  t6, mepc
+        sw    t6, 4(t5)
+        csrr  t6, mtval
+        sw    t6, 8(t5)
+        csrr  t6, mstatus
+        sw    t6, 12(t5)
+        addi  s11, s11, 1
+        csrr  t6, mcause
+        li    t5, 8
+        bne   t6, t5, skip
+        li    t5, 10
+        bne   a7, t5, skip
+        li    t5, HALT
+        sw    s11, 0(t5)
+skip:   csrr  t6, mepc
+        addi  t6, t6, 4
+        csrw  mepc, t6
+        mret
+.data
+log:    .space 144
+expect: .word t_ecall, t_word, t_csrw, t_load, t_store, t_uecall, t_ucsr, t_ummio, t_uexit
+misal:  .word 0, 0
+"""
+
+# A user loop with loads, stores, a load-use, mul and branches, interrupted every 37 cycles. The handler
+# touches only t5 / t6 (saved in a frame), so every result must be exact however the interrupts fall.
+# The interval must exceed the handler's own run time, or the next interrupt is due before it returns and
+# the user code never moves (a real livelock), so it is longer when misses and page faults slow the handler.
+TIMER_ASM = MACHINE_HEADER + """
+.equ INTERVAL, {interval}
+.text
+        la    t0, trap
+        csrw  mtvec, t0
+        la    t0, frame
+        csrw  mscratch, t0
+        li    t0, MTIMECMP
+        sw    zero, 4(t0)
+        li    t1, INTERVAL
+        sw    t1, 0(t0)
+        li    t0, 0x80
+        csrw  mie, t0
+        csrs  mstatus, t0
+        la    t0, user
+        csrw  mepc, t0
+        mret
+user:   li    s0, 0
+        li    s1, 0
+        la    s3, buf
+loop:   lw    t0, 0(s3)
+        add   t0, t0, s1
+        sw    t0, 0(s3)
+        mul   t1, s1, s1
+        add   s0, s0, t1
+        addi  s1, s1, 1
+        li    t2, 300
+        blt   s1, t2, loop
+        ecall
+trap:   csrrw t6, mscratch, t6
+        sw    t5, 0(t6)
+        csrr  t5, mscratch
+        sw    t5, 4(t6)
+        csrw  mscratch, t6
+        csrr  t5, mcause
+        bgez  t5, done
+        la    t5, ticks
+        lw    t6, 0(t5)
+        addi  t6, t6, 1
+        sw    t6, 0(t5)
+        li    t5, MTIME
+        lw    t6, 0(t5)
+        addi  t6, t6, INTERVAL
+        li    t5, MTIMECMP
+        sw    t6, 0(t5)
+        csrr  t6, mscratch
+        lw    t5, 0(t6)
+        lw    t6, 4(t6)
+        mret
+done:   li    t5, HALT
+        sw    zero, 0(t5)
+.data
+ticks:  .word 0
+buf:    .word 0
+frame:  .space 8
+"""
+
+WFI_ASM = MACHINE_HEADER + """
+.text
+        li    t0, MTIMECMP
+        sw    zero, 4(t0)
+        li    t1, 5000
+        sw    t1, 0(t0)
+        li    t0, 0x80
+        csrw  mie, t0          # the timer may wake wfi; mstatus.MIE = 0, so no trap is taken
+        wfi
+        li    t0, MTIME
+        lw    s0, 0(t0)
+        csrr  s1, mcause
+        li    t0, HALT
+        sw    zero, 0(t0)
+"""
+
+
+def test_machine(asm, sim, scratch, report, selected):
+    def prog(text, tag):
+        path = os.path.join(scratch, tag + ".asm")
+        open(path, "w", newline="\n").write(text)
+        return path
+
+    def regs(state):
+        return state["processes"][0]["registers"]
+
+    models = [("pipelined", []), ("no-forwarding", ["--no-forwarding"]), ("single-cycle", ["--single-cycle"])]
+
+    name = "machine/the assembler encodes the CSR instructions, mret and wfi"
+    if selected(name):
+        src = prog(".text\ncsrrw x1, mstatus, x2\ncsrrsi x0, mie, 8\ncsrr a0, cycle\nrdinstret t0\nmret\nwfi\n"
+                   "csrrc x3, 0x340, x4\ncsrwi mtvec, 31\n", "csr-enc")
+        mc = src + ".mc"
+        r = run([asm, src, mc])
+        want = [0x300110F3, 0x30446073, 0xC0002573, 0xC02022F3, 0x30200073, 0x10500073, 0x340231F3, 0x305FD073]
+        got = read_mc_words(mc) if r.returncode == 0 else r.stderr
+        errors = [] if got == want else ["got %s" % ([hex(w) for w in got] if isinstance(got, list) else got)]
+        text = open(mc).read() if r.returncode == 0 else ""
+        for d in ("csrrw x1, mstatus, x2", "csrrsi x0, mie, 8", "csrrs x10, cycle, x0", "mret", "wfi", "csrrc x3, mscratch, x4"):
+            if d not in text:
+                errors.append("disassembly lacks %r" % d)
+        for bad, msg in [("csrr a0, nosuch\n", "unknown CSR"), ("csrrwi a0, mie, 32\n", "out of range"), ("csrw 0x1000, a0\n", "out of range")]:
+            r = run([asm, prog(".text\n" + bad, "csr-bad"), os.path.join(scratch, "csr-bad.mc")])
+            if r.returncode == 0 or msg not in r.stderr:
+                errors.append("%r: %s" % (bad.strip(), r.stderr.strip() or "accepted"))
+        report.check(name, errors)
+
+    name = "machine/CSR instructions read, set and clear, with WARL fields"
+    if selected(name):
+        src = prog(".text\nli t0, 0x55\ncsrw mscratch, t0\ncsrrsi t1, mscratch, 0x0a\ncsrrci t2, mscratch, 0x05\n"
+                   "li t3, 0xF0\ncsrrc s0, mscratch, t3\ncsrr s1, mscratch\ncsrr s2, misa\nli t0, 0x1800\ncsrw mstatus, t0\n"
+                   "csrr s3, mstatus\nli t0, 0x0800\ncsrw mstatus, t0\ncsrr s4, mstatus\ncsrr s5, mhartid\nli t0, 0x07\n"
+                   "csrw mtvec, t0\ncsrr s6, mtvec\nli t0, 0x103\ncsrw mepc, t0\ncsrr s7, mepc\n", "csr-ops")
+        errors = []
+        for label, flags in models:
+            state, _ = simulate(sim, [src], ["--bare"] + flags, scratch)
+            x = regs(state)
+            got = [x[6], x[7], x[8], x[9], x[18], x[19], x[20], x[21], x[22], x[23]]
+            want = [0x55, 0x5f, 0x5a, 0x0a, 0x40101100, 0x1800, 0, 0, 0x5, 0x100]
+            if got != want:
+                errors.append("%s: %s" % (label, [hex(v) for v in got]))
+        report.check(name, errors)
+
+    name = "machine/traps go to mtvec with the right mcause, mepc and mtval, in both modes"
+    if selected(name):
+        src = prog(TRAPS_ASM, "traps")
+        errors = []
+        for label, flags in models:
+            state, r = simulate(sim, [src], ["--bare", "--dump", "0x10000000:48"] + flags, scratch)
+            p = state["processes"][0]
+            mem = memory_of(p)
+            words = [mem.get(0x10000000 + 4 * i, 0) for i in range(48)]
+            log = [tuple(words[4 * i:4 * i + 4]) for i in range(9)]
+            expect = words[36:45]
+            misal = 0x10000000 + 4 * 45
+            want = [(11, expect[0], 0, 3), (2, expect[1], 0xFFFFFFFF, 3), (2, expect[2], 0xC0029073, 3),
+                    (5, expect[3], 0x40000000, 3), (6, expect[4], misal + 1, 3), (8, expect[5], 0, 0),
+                    (2, expect[6], 0x30002373, 0), (7, expect[7], 0x03000000, 0), (8, expect[8], 0, 0)]
+            got = [(c, e, v, (s >> 11) & 3) for c, e, v, s in log]
+            if got != want:
+                errors.append("%s: log %s" % (label, [tuple(hex(v) for v in g) for g in got]))
+            if p["exitCode"] != 9 or regs(state)[26] == 0:
+                errors.append("%s: exit code %s, rdcycle in user mode %d" % (label, p["exitCode"], regs(state)[26]))
+        report.check(name, errors)
+
+    name = "machine/timer interrupts are precise: user results are exact under every timing"
+    if selected(name):
+        errors = []
+        configs = [(37, l, f) for l, f in models] + [(400, "caches", ["--cache", "64:8:2"]),
+                                                    (600, "vm", ["--vm", "--frames", "4", "--page-size", "64"])]
+        for interval, label, flags in configs:
+            src = prog(TIMER_ASM.replace("{interval}", str(interval)), "timer")
+            state, _ = simulate(sim, [src], ["--bare", "--dump", "0x10000000:2", "--max-cycles", "400000"] + flags, scratch)
+            p = state["processes"][0]
+            mem = memory_of(p)
+            ticks, buf = mem.get(0x10000000), mem.get(0x10000004)
+            if (regs(state)[8], buf, p.get("exitCode")) != (8955050, 44850, 0) or not ticks or ticks < 5 \
+                    or state["stats"]["interrupts"] != ticks:
+                errors.append("%s: %s, s0 %d, buf %s, ticks %s, interrupts %d, exit %s" % (
+                    label, state["status"], regs(state)[8], buf, ticks, state["stats"]["interrupts"], p.get("exitCode")))
+        report.check(name, errors)
+
+    name = "machine/wfi waits for the timer and counts the wait as idle"
+    if selected(name):
+        src = prog(WFI_ASM, "wfi")
+        errors = []
+        for label, flags in models:
+            state, _ = simulate(sim, [src], ["--bare"] + flags, scratch)
+            s, x = state["stats"], regs(state)
+            if state["status"] != "finished" or x[8] < 5000 or x[9] != 0 or s["idleCycles"] < 4900 or s["cycles"] > 5100 \
+                    or s["interrupts"] != 0:
+                errors.append("%s: %s, mtime %d, mcause %d, idle %d, cycles %d" % (label, state["status"], x[8], x[9], s["idleCycles"], s["cycles"]))
+        state, r = simulate(sim, [prog(".text\nwfi\n", "wfi-forever")], ["--bare", "--max-cycles", "3000"], scratch)
+        if state["status"] != "cycle-limit" or r.returncode != 3:
+            errors.append("wfi with nothing enabled: %s, exit %d" % (state["status"], r.returncode))
+        report.check(name, errors)
+
+    name = "machine/the machine-mode example prints through its own handler"
+    if selected(name):
+        errors = []
+        for label, flags in models:
+            state, _ = simulate(sim, [os.path.join(ROOT, "examples", "machine-mode.asm")], ["--bare"] + flags, scratch)
+            out = state["processes"][0]["console"]
+            if not out.startswith("user mode: summing 1..400\nsum = 80200\ntimer interrupts: ") or state["stats"]["interrupts"] < 5:
+                errors.append("%s: %r" % (label, out))
+        report.check(name, errors)
+
+    name = "machine/without --bare, user programs read only the counters"
+    if selected(name):
+        errors = []
+        state, _ = simulate(sim, [prog(".text\nrdcycle s0\nrdinstret s1\nrdtime s2\ncsrr s3, mstatus\n", "user-csr")], [], scratch)
+        p = state["processes"][0]
+        x = regs(state)
+        if not (x[8] > 0 and x[9] == 1 and x[18] > 0) or "illegal instruction" not in p["reason"] or p["exitCode"] != -4:
+            errors.append("counters %s, %s (%s)" % (x[8:10] + [x[18]], p["reason"], p["exitCode"]))
+        for bad in ("mret\n", "wfi\n", "csrw cycle, x1\n"):
+            state, _ = simulate(sim, [prog(".text\n" + bad, "user-bad")], [], scratch)
+            if "illegal instruction" not in state["processes"][0]["reason"]:
+                errors.append("%r: %s" % (bad.strip(), state["processes"][0]["reason"]))
+        _, r = simulate(sim, [prog(".text\nnop\n", "one"), prog(".text\nnop\n", "two")], ["--bare"], scratch)
+        if r.returncode == 0 or "exactly one program" not in r.stderr:
+            errors.append("--bare with two programs: %s" % r.stderr.strip())
+        report.check(name, errors)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-k", metavar="SUBSTR", help="only run tests whose name contains SUBSTR")
@@ -972,6 +1240,7 @@ def main():
         test_timing(sim, scratch, report, selected)
         test_behaviour(sim, scratch, report, selected)
         test_vm(sim, scratch, report, selected)
+        test_machine(asm, sim, scratch, report, selected)
         test_vmsim(vmsim, report, selected)
     finally:
         if args.keep:

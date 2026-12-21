@@ -1,4 +1,4 @@
-// RV32IM instruction set: the single definition of every instruction's encoding and semantics.
+// RV32IM + Zicsr and the machine-mode instructions (mret, wfi): the single definition of every instruction's encoding and semantics.
 // The assembler encodes with it, both CPU models decode and execute with it, and the disassembler
 // prints with it, so they cannot disagree about what an instruction means.
 #pragma once
@@ -18,6 +18,8 @@ enum class Op : uint8_t {
     Add, Sub, Sll, Slt, Sltu, Xor, Srl, Sra, Or, And,
     Mul, Mulh, Mulhsu, Mulhu, Div, Divu, Rem, Remu,
     Fence, Ecall, Ebreak,
+    Csrrw, Csrrs, Csrrc, Csrrwi, Csrrsi, Csrrci,
+    Mret, Wfi,
     Count_
 };
 
@@ -32,7 +34,9 @@ enum class Format : uint8_t {
     U,       // op rd, imm20
     J,       // op rd, target
     Jalr,    // jalr rd, imm(rs1)
-    None,    // ecall, ebreak, fence
+    Csr,     // op rd, csr, rs1      (the CSR number is kept in Inst::imm)
+    CsrI,    // op rd, csr, uimm5    (the 5-bit immediate travels in Inst::rs1)
+    None,    // ecall, ebreak, fence, mret, wfi
 };
 
 // What an instruction does, for statistics and for the pipeline's control logic.
@@ -87,7 +91,7 @@ ExecResult execute(const Inst &in, uint32_t pc, uint32_t rs1v, uint32_t rs2v);
 // adder, as does jal; jalr's target comes from the ALU. Jumps write back pc + 4.
 enum class SrcA : uint8_t { Rs1, Pc, Zero };
 enum class SrcB : uint8_t { Rs2, Imm };
-enum class ResultSrc : uint8_t { Alu, Mem, PcPlus4 };
+enum class ResultSrc : uint8_t { Alu, Mem, PcPlus4, Csr };
 
 struct Control {
     bool regWrite = false, memRead = false, memWrite = false, branch = false, jump = false;
@@ -113,5 +117,17 @@ bool immFits(Op op, int64_t imm);   // the immediate is representable (and align
 // `pc` is given, which this assembler accepts back.
 std::string disassemble(const Inst &in, uint32_t pc, bool abiNames = false);
 std::string regName(unsigned r, bool abiNames = false);
+
+// Control and status registers this machine implements (machine mode, plus the user-level counters).
+namespace csr {
+const unsigned SATP = 0x180;
+const unsigned MSTATUS = 0x300, MISA = 0x301, MIE = 0x304, MTVEC = 0x305;
+const unsigned MSCRATCH = 0x340, MEPC = 0x341, MCAUSE = 0x342, MTVAL = 0x343, MIP = 0x344;
+const unsigned MCYCLE = 0xB00, MINSTRET = 0xB02, MCYCLEH = 0xB80, MINSTRETH = 0xB82;
+const unsigned CYCLE = 0xC00, TIME = 0xC01, INSTRET = 0xC02, CYCLEH = 0xC80, TIMEH = 0xC81, INSTRETH = 0xC82;
+const unsigned MVENDORID = 0xF11, MARCHID = 0xF12, MIMPID = 0xF13, MHARTID = 0xF14;
+}
+std::string csrName(unsigned csr);              // "mstatus", or "0x7c0" for one without a name
+int csrNumber(const std::string &name);         // -1 if unknown
 
 }  // namespace rv

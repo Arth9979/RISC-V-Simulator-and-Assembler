@@ -174,12 +174,25 @@ build/rvsim examples/cache.asm --dcache 1024:16:1     # the whole matrix fits
   - Every trap is taken when the instruction reaches MEM, so traps are precise.
 - **Single-cycle** (`--single-cycle`): one instruction per cycle. It uses the same decoder, ALU and memory system as the pipeline.
 
+### Machine mode (`--bare`)
+
+By default the simulator's built-in kernel runs each program as a user process: `ecall` is a system call it serves, and of the CSRs only the user counters (`cycle`, `time`, `instret`) can be read. With `--bare` the program owns the machine, as firmware does on a real RISC-V core:
+
+- It starts in machine mode at address 0. Every trap goes to the handler at `mtvec`: `ecall` (`mcause` 8 from user mode, 11 from machine mode), illegal instructions (`mtval` holds the instruction), access faults and misaligned accesses (`mtval` holds the address), and interrupts. `mtvec` can be direct or vectored.
+- `mret` returns to `mepc` in the mode saved in `mstatus.MPP`, so a program can drop to user mode, where machine CSRs, `mret`, `wfi` and the devices are off limits.
+- Implemented CSRs: `mstatus` (MIE, MPIE, MPP, MPRV), `misa`, `mie`, `mip`, `mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, the machine and user counters, and the read-only ID registers.
+- Devices, mapped in machine mode: the CLINT timer (`mtime` at `0x0200BFF8`, `mtimecmp` at `0x02004000`) and `msip` at `0x02000000`, a console at `0x03000000` (store a byte to print it) and a halt register at `0x03000004` (store the exit code). `mtime` counts cycles. The timer interrupt is pending while `mtime >= mtimecmp`.
+- Interrupts are taken before the instruction in MEM, which runs again after the handler, so they are precise. CSR instructions, `mret` and `wfi` execute in MEM and squash the younger instructions behind them. `wfi` skips the clock forward to the timer deadline and counts the wait as idle cycles.
+- `ebreak` still pauses the simulator, running off the end of the code still finishes, and demand paging (`--vm`) stays invisible underneath.
+
+`examples/machine-mode.asm` installs a handler, starts the timer, drops to user mode and prints for the user code: `rvsim examples/machine-mode.asm --bare`.
+
 ## Assembly language
 
 `rvasm` accepts GNU-style RISC-V assembly:
 
-- **Instructions:** all of RV32I and RV32M (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu`), plus `fence` (a no-op), `ecall` and `ebreak`.
-- **Pseudo-instructions:** `nop`, `li`, `la`, `mv`, `not`, `neg`, `seqz`, `snez`, `sltz`, `sgtz`, `beqz`, `bnez`, `blez`, `bgez`, `bltz`, `bgtz`, `bgt`, `ble`, `bgtu`, `bleu`, `j`, `jr`, `ret`, `call`, `tail`. `jal label` and `jalr rs` default `rd` to `ra`.
+- **Instructions:** all of RV32I and RV32M (`mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu`), plus `fence` (a no-op), `ecall` and `ebreak`, the Zicsr instructions (`csrrw`, `csrrs`, `csrrc` and their `i` forms), `mret` and `wfi`. CSRs can be named (`mstatus`, `mepc`, `cycle`, ...) or numbered.
+- **Pseudo-instructions:** `nop`, `li`, `la`, `mv`, `not`, `neg`, `seqz`, `snez`, `sltz`, `sgtz`, `beqz`, `bnez`, `blez`, `bgez`, `bltz`, `bgtz`, `bgt`, `ble`, `bgtu`, `bleu`, `j`, `jr`, `ret`, `call`, `tail`, `csrr`, `csrw`, `csrs`, `csrc`, `csrwi`, `csrsi`, `csrci`, `rdcycle`, `rdtime`, `rdinstret` (and their `h` forms). `jal label` and `jalr rs` default `rd` to `ra`.
 - **Registers:** `x0` to `x31`, ABI names (`zero`, `ra`, `sp`, `a0`, `t0`, `s0`, ...) and `fp`.
 - **Operands:**
   - immediates in decimal, `0x` hex, `0b` binary or `'c'` characters;

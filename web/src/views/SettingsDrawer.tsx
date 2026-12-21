@@ -48,6 +48,9 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
         <Row label="Data forwarding" hint={pipelined ? 'EX/MEM and MEM/WB bypass paths' : 'pipeline only'}>
           <Switch label="Data forwarding" checked={draft.forwarding} disabled={!pipelined} onChange={(v) => set('forwarding', v)} />
         </Row>
+        <Row label="Machine mode" hint="one program, which handles its own traps (mtvec, mret, the timer)">
+          <Switch label="Machine mode" checked={draft.bare} onChange={(v) => set('bare', v)} />
+        </Row>
         <Row label="Branch predictor" hint={pipelined ? undefined : 'pipeline only'}>
           <select className="control w-40" value={draft.predictor} disabled={!pipelined}
                   onChange={(e) => set('predictor', e.target.value as Options['predictor'])}>

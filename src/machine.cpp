@@ -77,6 +77,7 @@ const char *eventKindName(EventKind k) {
         case EventKind::Wake: return "wake";
         case EventKind::Idle: return "idle";
         case EventKind::Level: return "level";
+        case EventKind::Trap: return "trap";
     }
     return "?";
 }
@@ -268,6 +269,198 @@ void BranchPredictor::reset() {
     for (uint32_t &r : ras_) r = 0;
 }
 
+// ---------------------------------------------------------------------------------------- machine mode
+std::string causeName(uint32_t c) {
+    switch (c) {
+        case cause::MISALIGNED_FETCH: return "misaligned fetch";
+        case cause::FETCH_ACCESS: return "instruction access fault";
+        case cause::ILLEGAL: return "illegal instruction";
+        case cause::BREAKPOINT: return "breakpoint";
+        case cause::MISALIGNED_LOAD: return "misaligned load";
+        case cause::LOAD_ACCESS: return "load access fault";
+        case cause::MISALIGNED_STORE: return "misaligned store";
+        case cause::STORE_ACCESS: return "store access fault";
+        case cause::ECALL_U: return "ecall from user mode";
+        case cause::ECALL_M: return "ecall from machine mode";
+        case cause::SOFTWARE: return "software interrupt";
+        case cause::TIMER: return "timer interrupt";
+        default: return "cause " + hex(c);
+    }
+}
+
+namespace {
+bool userCounter(unsigned n) {
+    return n == csr::CYCLE || n == csr::TIME || n == csr::INSTRET || n == csr::CYCLEH || n == csr::TIMEH || n == csr::INSTRETH;
+}
+}
+
+bool Machine::csrReadable(unsigned n) const {
+    if (!cfg_.bare) return userCounter(n);   // the built-in kernel's user processes see only the counters
+    switch (n) {
+        case csr::MSTATUS: case csr::MISA: case csr::MIE: case csr::MTVEC: case csr::MSCRATCH: case csr::MEPC:
+        case csr::MCAUSE: case csr::MTVAL: case csr::MIP: case csr::MCYCLE: case csr::MINSTRET: case csr::MCYCLEH:
+        case csr::MINSTRETH: case csr::MVENDORID: case csr::MARCHID: case csr::MIMPID: case csr::MHARTID:
+            return csr_.priv == Priv::Machine;
+        default: return userCounter(n);
+    }
+}
+
+uint32_t Machine::csrValue(unsigned n) const {
+    const uint64_t now = clock(), instret = stats_.instructions;
+    switch (n) {
+        case csr::MSTATUS: return csr_.mstatus;
+        case csr::MISA: return (1u << 30) | (1u << 8) | (1u << 12) | (1u << 20);   // RV32, I, M, U
+        case csr::MIE: return csr_.mie;
+        case csr::MTVEC: return csr_.mtvec;
+        case csr::MSCRATCH: return csr_.mscratch;
+        case csr::MEPC: return csr_.mepc;
+        case csr::MCAUSE: return csr_.mcause;
+        case csr::MTVAL: return csr_.mtval;
+        case csr::MIP: return (now >= csr_.mtimecmp ? MIP_MTIP : 0) | (csr_.msip ? MIP_MSIP : 0);
+        case csr::MCYCLE: case csr::CYCLE: case csr::TIME: return static_cast<uint32_t>(now);
+        case csr::MCYCLEH: case csr::CYCLEH: case csr::TIMEH: return static_cast<uint32_t>(now >> 32);
+        case csr::MINSTRET: case csr::INSTRET: return static_cast<uint32_t>(instret);
+        case csr::MINSTRETH: case csr::INSTRETH: return static_cast<uint32_t>(instret >> 32);
+        default: return 0;
+    }
+}
+
+Trap Machine::systemOp(Slot &s, uint32_t &nextPc) {
+    nextPc = s.pc + 4;
+    const bool machine = cfg_.bare && csr_.priv == Priv::Machine;
+    switch (s.in.op) {
+        case Op::Mret: {
+            if (!machine) return Trap::Illegal;
+            uint32_t st = csr_.mstatus;
+            const Priv to = ((st & mstatus::MPP) >> 11) == 3 ? Priv::Machine : Priv::User;
+            st = (st & ~mstatus::MIE) | ((st & mstatus::MPIE) ? mstatus::MIE : 0);
+            st |= mstatus::MPIE;
+            st &= ~mstatus::MPP;                       // the least-privileged mode: user
+            if (to != Priv::Machine) st &= ~mstatus::MPRV;
+            csr_.mstatus = st;
+            csr_.priv = to;
+            nextPc = csr_.mepc;
+            return Trap::None;
+        }
+        case Op::Wfi: {
+            if (!machine) return Trap::Illegal;
+            // Wait for an interrupt that is enabled in mie (mstatus.MIE does not matter here). Only the
+            // timer can raise one while the CPU waits, so the clock jumps to mtimecmp; if nothing can ever
+            // wake the CPU, it waits until the cycle limit.
+            if (csrValue(csr::MIP) & csr_.mie) return Trap::None;
+            const uint64_t now = clock();
+            uint64_t wake = (csr_.mie & MIP_MTIP) && csr_.mtimecmp != ~0ull ? csr_.mtimecmp : cfg_.maxCycles;
+            if (wake > cfg_.maxCycles) wake = cfg_.maxCycles;
+            if (wake > now) pendingIdle_ += wake - now;
+            return Trap::None;
+        }
+        default: break;
+    }
+    // csrrw / csrrs / csrrc and their immediate forms. csrrs / csrrc with x0 (or 0) only read.
+    const unsigned n = static_cast<unsigned>(s.in.imm) & 0xFFF;
+    const bool imm = info(s.in.op).format == Format::CsrI;
+    const bool swap = s.in.op == Op::Csrrw || s.in.op == Op::Csrrwi;
+    const bool writes = swap || s.in.rs1 != 0;
+    if (!csrReadable(n)) return Trap::Illegal;
+    if (writes && ((n >> 10) == 3 || !cfg_.bare)) return Trap::Illegal;   // read-only CSRs
+    const uint32_t old = csrValue(n), operand = imm ? s.in.rs1 : s.a;
+    s.result = old;
+    if (!writes) return Trap::None;
+    const uint32_t v = swap ? operand : s.in.op == Op::Csrrs || s.in.op == Op::Csrrsi ? old | operand : old & ~operand;
+    switch (n) {
+        case csr::MSTATUS: {
+            uint32_t st = v & (mstatus::MIE | mstatus::MPIE | mstatus::MPP | mstatus::MPRV);
+            const uint32_t mpp = (st & mstatus::MPP) >> 11;
+            if (mpp != 0 && mpp != 3) st &= ~mstatus::MPP;   // only machine and user mode exist
+            csr_.mstatus = st;
+            break;
+        }
+        case csr::MIE: csr_.mie = v & (MIP_MSIP | MIP_MTIP | MIP_MEIP); break;
+        case csr::MTVEC: csr_.mtvec = v & ~2u; break;       // mode 0 (direct) or 1 (vectored)
+        case csr::MSCRATCH: csr_.mscratch = v; break;
+        case csr::MEPC: csr_.mepc = v & ~3u; break;
+        case csr::MCAUSE: csr_.mcause = v; break;
+        case csr::MTVAL: csr_.mtval = v; break;
+        default: break;   // mip (its bits come from the devices) and the counters ignore writes
+    }
+    return Trap::None;
+}
+
+uint32_t Machine::pendingInterrupt() const {
+    if (!cfg_.bare) return 0;
+    const uint32_t ready = csrValue(csr::MIP) & csr_.mie;
+    if (!ready || (csr_.priv == Priv::Machine && !(csr_.mstatus & mstatus::MIE))) return 0;
+    return (ready & MIP_MSIP) ? cause::SOFTWARE : cause::TIMER;   // software before timer, as in the spec
+}
+
+void Machine::enterTrap(uint32_t pc, uint32_t mcause, uint32_t mtval) {
+    const Priv from = csr_.priv;
+    csr_.mepc = pc;
+    csr_.mcause = mcause;
+    csr_.mtval = mtval;
+    uint32_t st = csr_.mstatus;
+    st = (st & ~mstatus::MPIE) | ((st & mstatus::MIE) ? mstatus::MPIE : 0);
+    st &= ~mstatus::MIE;
+    st = (st & ~mstatus::MPP) | (static_cast<uint32_t>(from) << 11);
+    csr_.mstatus = st;
+    csr_.priv = Priv::Machine;
+    const uint32_t base = csr_.mtvec & ~3u;
+    pc_ = (csr_.mtvec & 1) && (mcause & cause::INTERRUPT) ? base + 4 * (mcause & ~cause::INTERRUPT) : base;
+    fetchBlocked_ = false;
+    if (mcause & cause::INTERRUPT) stats_.interrupts++;
+    event(EventKind::Trap, causeName(mcause) + " at pc " + hex(pc) + (from == Priv::User ? " (user mode)" : "") + ": to mtvec " + hex(pc_), pc);
+}
+
+bool Machine::isMmio(uint32_t a) const {
+    return cfg_.bare && csr_.priv == Priv::Machine &&
+           ((a >= mmio::MSIP && a < mmio::MTIME + 8) || (a >= mmio::CONSOLE && a < mmio::HALT + 4));
+}
+
+bool Machine::mmioAccess(Slot &s, uint32_t data) {
+    const uint32_t a = s.ex.addr;
+    const unsigned size = accessSize(s.in.op);
+    const bool load = kindOf(s.in.op) == Kind::Load;
+    uint32_t raw = 0;
+    if (a == mmio::CONSOLE) {
+        if (!load) vm_->process(pid_).console += static_cast<char>(data & 0xFF);
+    } else {
+        if (size != 4) return false;   // the timer and halt registers are word-sized
+        const uint64_t now = clock();
+        switch (a) {
+            case mmio::MSIP: if (load) raw = csr_.msip; else csr_.msip = data & 1; break;
+            case mmio::MTIMECMP:
+                if (load) raw = static_cast<uint32_t>(csr_.mtimecmp);
+                else csr_.mtimecmp = (csr_.mtimecmp & 0xFFFFFFFF00000000ull) | data;
+                break;
+            case mmio::MTIMECMP + 4:
+                if (load) raw = static_cast<uint32_t>(csr_.mtimecmp >> 32);
+                else csr_.mtimecmp = (csr_.mtimecmp & 0xFFFFFFFFull) | (static_cast<uint64_t>(data) << 32);
+                break;
+            case mmio::MTIME: raw = static_cast<uint32_t>(now); break;
+            case mmio::MTIME + 4: raw = static_cast<uint32_t>(now >> 32); break;
+            case mmio::HALT: if (!load) { halted_ = true; haltCode_ = static_cast<int32_t>(data); } break;
+            default: return false;
+        }
+    }
+    if (load) s.result = extendLoad(s.in.op, raw);
+    MemAccess &m = last_.mem;
+    m.valid = true;
+    m.write = !load;
+    m.addr = a;
+    m.size = size;
+    m.value = load ? raw : size == 4 ? data : data & ((1u << (8 * size)) - 1);
+    return true;
+}
+
+void Machine::finishHalt(const Slot &s) {
+    halted_ = false;
+    retire(s);
+    saveContext(s.pc + 4);
+    vm_->terminate(pid_, "exit", haltCode_);
+    event(EventKind::Exit, "halt device: exit code " + std::to_string(haltCode_));
+    afterExit();
+}
+
 // ---------------------------------------------------------------------------------------- setup
 Machine::Machine(const MachineConfig &cfg) : cfg_(cfg), bp_(cfg.predictor, cfg.btbEntries, cfg.historyBits, cfg.rasEntries) {}
 
@@ -275,7 +468,11 @@ Machine::~Machine() = default;
 
 bool Machine::load(const std::vector<Program> &programs, std::string &err) {
     if (programs.empty()) { err = "no program to run"; return false; }
+    if (cfg_.bare && programs.size() != 1) { err = "--bare runs exactly one program: it owns the machine"; return false; }
     programs_ = programs;
+    csr_ = CsrState();
+    csr_.priv = cfg_.bare ? Priv::Machine : Priv::User;
+    halted_ = false;
     vmm::Config c = cfg_.vm;
     if (!cfg_.virtualMemory) {
         // Ideal memory: enough frames for every page any process can have, and no costs. The page size stays
@@ -422,6 +619,8 @@ Status Machine::step() {
     if (status_ == Status::Running && stats_.cycles >= cfg_.maxCycles) status_ = Status::CycleLimit;
     last_.cycle = stats_.cycles;
     last_.pc = pc_;
+    last_.bare = cfg_.bare;
+    last_.priv = csr_.priv;
     return status_;
 }
 
@@ -502,6 +701,12 @@ Trap Machine::memoryAccess(Slot &s, uint32_t storeData) {
     const vmm::Access acc = isLoad ? vmm::ACC_READ : vmm::ACC_WRITE;
     if (size) {
         if (s.ex.addr % size) return isLoad ? Trap::LoadMisaligned : Trap::StoreMisaligned;
+        if (isMmio(s.ex.addr)) {
+            pendingStall_ += vm_->commit(pid_, s.pc, vmm::ACC_FETCH);
+            if (mmioAccess(s, storeData)) return Trap::None;
+            s.fault = vmm::FAULT_INVALID;
+            return isLoad ? Trap::LoadFault : Trap::StoreFault;
+        }
         f = probe(s.ex.addr, acc, true, s.pc);
         if (f != vmm::FAULT_NONE) { s.fault = f; return isLoad ? Trap::LoadFault : Trap::StoreFault; }
     }
@@ -843,6 +1048,22 @@ void Machine::kill(const std::string &reason, int code, uint32_t atPc, bool hasA
 
 void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
     if (t != Trap::EndOfProgram) stats_.traps++;
+    if (cfg_.bare) {
+        // The program handles its own traps. Running off the end of the code still finishes, ebreak still
+        // pauses the simulator, and a page that is merely not resident is still paged in underneath.
+        switch (t) {
+            case Trap::Ecall: return enterTrap(s.pc, csr_.priv == Priv::User ? cause::ECALL_U : cause::ECALL_M, 0);
+            case Trap::Illegal: return enterTrap(s.pc, cause::ILLEGAL, s.in.raw);
+            case Trap::MisalignedFetch: return enterTrap(s.pc, cause::MISALIGNED_FETCH, s.pc);
+            case Trap::LoadMisaligned: return enterTrap(s.pc, cause::MISALIGNED_LOAD, s.ex.addr);
+            case Trap::StoreMisaligned: return enterTrap(s.pc, cause::MISALIGNED_STORE, s.ex.addr);
+            case Trap::FetchFault: case Trap::LoadFault: case Trap::StoreFault:
+                if (s.fault == vmm::FAULT_NONRESIDENT) break;
+                return enterTrap(s.pc, t == Trap::FetchFault ? cause::FETCH_ACCESS : t == Trap::LoadFault ? cause::LOAD_ACCESS : cause::STORE_ACCESS,
+                                 t == Trap::FetchFault ? s.pc : s.ex.addr);
+            default: break;
+        }
+    }
     switch (t) {
         case Trap::None: break;
         case Trap::EndOfProgram:
@@ -926,6 +1147,11 @@ void Machine::takeTrap(const Slot &s, Trap t, uint32_t) {
 
 // ---------------------------------------------------------------------------------------- single-cycle CPU
 void Machine::stepSingleCycle() {
+    if (uint32_t c = pendingInterrupt()) {
+        last_.interrupt = true;
+        enterTrap(pc_, c, 0);
+        return;
+    }
     Slot s = fetchSlot(pc_);
     last_.stage[static_cast<int>(Stage::IF)] = s;
     if (s.trap != Trap::None) { takeTrap(s, s.trap, 0); return; }
@@ -934,9 +1160,12 @@ void Machine::stepSingleCycle() {
     s.ex = execute(s.in, s.pc, s.a, s.b);
     s.result = s.ex.value;
     Trap t = memoryAccess(s, s.b);
+    uint32_t nextPc = s.ex.nextPc;
+    if (t == Trap::None && kindOf(s.in.op) == Kind::System) t = systemOp(s, nextPc);
     if (t != Trap::None) { takeTrap(s, t, 0); return; }
+    if (halted_) { finishHalt(s); return; }
     if (writesRd(s.in.op)) writeReg(s.in.rd, s.result);
-    pc_ = s.ex.nextPc;
+    pc_ = nextPc;
     retire(s);
     last_.stage[static_cast<int>(Stage::WB)] = s;
     int next = preemptTarget();
@@ -988,6 +1217,16 @@ void Machine::cyclePipelined() {
 
     // ---- MEM: traps are taken here, in program order
     if (mem.valid) {
+        if (uint32_t c = pendingInterrupt()) {
+            // Precise: the instruction in MEM has not done anything yet; it runs again after the handler.
+            ci.stage[static_cast<int>(Stage::MEM)] = mem;
+            ci.stage[static_cast<int>(Stage::EX)] = ex;
+            ci.interrupt = true;
+            squashPipeline();
+            bp_.restore(mem);
+            enterTrap(mem.pc, c, 0);
+            return;
+        }
         Slot m = mem;
         Trap t = m.trap;
         ci.memReadB = m.b;
@@ -1002,6 +1241,30 @@ void Machine::cyclePipelined() {
             }
             m.b = data;
             t = memoryAccess(m, data);
+        }
+        uint32_t next = 0;
+        if (t == Trap::None && kindOf(m.in.op) == Kind::System) {
+            t = systemOp(m, next);
+            if (t == Trap::None) {
+                // CSR instructions, mret and wfi change state that younger instructions may depend on (the
+                // privilege level, interrupt enables, a CSR they read): squash them and fetch again.
+                ci.stage[static_cast<int>(Stage::MEM)] = m;
+                ci.stage[static_cast<int>(Stage::EX)] = ex;
+                ci.serialized = true;
+                stats_.serializeCycles += 3;
+                squashPipeline();
+                bp_.restore(m);
+                memwb_ = m;
+                pc_ = next;
+                return;
+            }
+        }
+        if (t == Trap::None && halted_) {
+            ci.stage[static_cast<int>(Stage::MEM)] = m;
+            ci.stage[static_cast<int>(Stage::EX)] = ex;
+            squashPipeline();
+            finishHalt(m);
+            return;
         }
         ci.stage[static_cast<int>(Stage::MEM)] = m;
         if (t != Trap::None) {

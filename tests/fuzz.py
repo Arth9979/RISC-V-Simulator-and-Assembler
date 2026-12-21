@@ -268,6 +268,8 @@ MODES = {
     "nofwd": ["--no-forwarding"],
     "static-bp": ["--predictor", "static"],
     "gshare-ras": ["--predictor", "gshare", "--history", "3", "--ras", "2"],
+    "bare": ["--bare"],                                                          # machine mode changes nothing
+    "bare-single": ["--bare", "--single-cycle"],                                 # for a program that never traps
     "single": ["--single-cycle"],
     "cache-wb": ["--cache", "64:8:2"],                                         # tiny caches: results must not change
     "cache-wt-fifo-1way": ["--cache", "32:4:1", "--write-through", "--cache-policy", "fifo", "--single-cycle"],

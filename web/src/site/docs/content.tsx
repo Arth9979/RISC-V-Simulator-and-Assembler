@@ -101,7 +101,7 @@ function Assembly() {
       <Try example="hazards">Try in Simulator</Try>
 
       <H2 id="instructions">Instructions</H2>
-      <p>All of RV32I and RV32M, plus <C>fence</C> (a no-op), <C>ecall</C> and <C>ebreak</C>.</p>
+      <p>All of RV32I and RV32M, plus <C>fence</C> (a no-op), <C>ecall</C>, <C>ebreak</C>, the Zicsr instructions, <C>mret</C> and <C>wfi</C>.</p>
       <Table head={['Group', 'Instructions']} rows={[
         ['Arithmetic', <><C>add</C> <C>sub</C> <C>addi</C> <C>lui</C> <C>auipc</C></>],
         ['Logic and shifts', <><C>and</C> <C>or</C> <C>xor</C> <C>andi</C> <C>ori</C> <C>xori</C> <C>sll</C> <C>srl</C> <C>sra</C> <C>slli</C> <C>srli</C> <C>srai</C></>],
@@ -110,7 +110,13 @@ function Assembly() {
         ['Branches and jumps', <><C>beq</C> <C>bne</C> <C>blt</C> <C>bge</C> <C>bltu</C> <C>bgeu</C> <C>jal</C> <C>jalr</C></>],
         ['Multiply and divide', <><C>mul</C> <C>mulh</C> <C>mulhsu</C> <C>mulhu</C> <C>div</C> <C>divu</C> <C>rem</C> <C>remu</C></>],
         ['System', <><C>ecall</C> <C>ebreak</C> <C>fence</C></>],
+        ['CSRs and machine mode', <><C>csrrw</C> <C>csrrs</C> <C>csrrc</C> <C>csrrwi</C> <C>csrrsi</C> <C>csrrci</C> <C>mret</C> <C>wfi</C></>],
       ]} />
+      <p>
+        A CSR operand is a name (<C>mstatus</C>, <C>mepc</C>, <C>cycle</C>, ...) or a number. User programs can read
+        the counters <C>cycle</C>, <C>time</C> and <C>instret</C>; the other CSRs, <C>mret</C> and <C>wfi</C> need
+        machine mode (<C>rvsim --bare</C>).
+      </p>
 
       <H2 id="pseudo-instructions">Pseudo-instructions</H2>
       <Table head={['Pseudo-instruction', 'Expands to']} rows={[
@@ -123,6 +129,9 @@ function Assembly() {
         [<><C>bgt</C> <C>ble</C> <C>bgtu</C> <C>bleu</C></>, 'a branch with the operands swapped'],
         [<><C>j</C> <C>jr</C> <C>ret</C></>, <><C>jal x0</C>, <C>jalr x0</C></>],
         [<><C>call label</C> <C>tail label</C></>, <><C>jal ra, label</C>, <C>jal x0, label</C></>],
+        [<><C>csrr rd, csr</C> <C>csrw csr, rs</C></>, <><C>csrrs rd, csr, x0</C>, <C>csrrw x0, csr, rs</C></>],
+        [<><C>csrs</C> <C>csrc</C> <C>csrwi</C> <C>csrsi</C> <C>csrci</C></>, <><C>csrrs</C>, <C>csrrc</C> and the immediate forms, with <C>rd = x0</C></>],
+        [<><C>rdcycle</C> <C>rdtime</C> <C>rdinstret</C></>, <><C>csrrs rd, cycle/time/instret, x0</C> (and the <C>h</C> forms)</>],
       ]} />
       <p><C>jal label</C> and <C>jalr rs</C> default <C>rd</C> to <C>ra</C>.</p>
 
@@ -613,6 +622,7 @@ function Cli() {
         [<C>--btb N</C>, '16', 'Branch target buffer entries.'],
         [<C>--history N</C>, '8', 'Gshare history bits, 1 to 16; the table has 2^N counters.'],
         [<C>--ras N</C>, '0', 'Return-address stack entries, 0 to 64; 0 turns it off.'],
+        [<C>--bare</C>, 'off', 'Machine mode: the program starts in M-mode and handles its own traps through mtvec, with the CLINT timer, a console at 0x03000000 and a halt register at 0x03000004. One program only.'],
         [<C>--max-cycles N</C>, '10000000', 'Stop a runaway program (exit status 3).'],
         [<C>--break [PID:]ADDR</C>, '–', 'Pause when the instruction at ADDR is fetched, in process PID if given (any process otherwise). Repeatable.'],
       ]} />

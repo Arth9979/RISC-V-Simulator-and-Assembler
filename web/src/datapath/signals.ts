@@ -237,7 +237,8 @@ export function frameOf(c: Cycle | null): Frame {
   set('regWrite', !!w?.regWrite, undefined, { text: yes(!!w?.regWrite) })
   set('resultSrc', !!w, undefined, { text: w?.resultSrc })
   set('memWbRd', !!w?.regWrite, undefined, w ? { text: `rd x${w.rd}` } : {})
-  block('resultMux', !!w?.regWrite, w ? muxRows(RESULT[w.resultSrc], ['PC+4', 'ALU', 'Mem'], w.result) : [], { select: w ? RESULT[w.resultSrc] : undefined })
+  block('resultMux', !!w?.regWrite, !w ? [] : w.resultSrc === 'csr' ? [['Select', 'the CSR value read in MEM'], ['Output', hex(w.result)]]
+    : muxRows(RESULT[w.resultSrc], ['PC+4', 'ALU', 'Mem'], w.result), { select: w && w.resultSrc !== 'csr' ? RESULT[w.resultSrc] : undefined })
 
   // ---------------------------------------------------------------- pipeline registers (what each holds this cycle)
   pillars['IF/ID'] = { hold: d.hazard.stall, flush: d.hazard.flush, bubble: !i,

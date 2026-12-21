@@ -42,6 +42,8 @@ CPU
   --btb N                         branch target buffer entries (default 16)
   --history N                     gshare history bits, 1..16 (default 8: 256 counters)
   --ras N                         return-address stack entries, 0..64 (default 0: off)
+  --bare                          machine mode: the program owns the machine and handles its own traps
+                                  (mtvec, mret, the CLINT timer, a console at 0x03000000, halt at 0x03000004)
   --max-cycles N                  stop after N cycles (default 10000000; exit code 3)
   --break [PID:]ADDR              pause when the instruction at ADDR is fetched (repeatable); with PID,
                                   only in that process (every process's code starts at 0)
@@ -157,6 +159,7 @@ int main(int argc, char **argv) {
         else if (a == "--write-through") cfg.icache.write = cfg.dcache.write = rv::WritePolicy::WriteThrough;
         else if (a == "--mem-cycles") { value(n); cfg.memoryCycles = static_cast<uint32_t>(n); }
         else if (a == "--vm") cfg.virtualMemory = true;
+        else if (a == "--bare") cfg.bare = true;
         else if (a == "--page-size") { value(n); cfg.vm.pageSize = static_cast<uint32_t>(n); }
         else if (a == "--frames") { value(n); cfg.vm.numFrames = static_cast<uint32_t>(n); }
         else if (a == "--tlb") { value(n); cfg.vm.tlbEntries = static_cast<uint32_t>(n); }

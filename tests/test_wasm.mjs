@@ -21,7 +21,7 @@ const createRvsim = (await import(new URL("../web/src/generated/rvsim.mjs", impo
 const Module = await createRvsim();
 
 const defaults = {
-  model: "pipelined", forwarding: true, predictor: "2bit", btbEntries: 16, historyBits: 8, rasEntries: 0, virtualMemory: false,
+  model: "pipelined", forwarding: true, predictor: "2bit", btbEntries: 16, historyBits: 8, rasEntries: 0, virtualMemory: false, bare: false,
   pageSize: 256, frames: 16, tlbEntries: 4, policy: "lru", tlbPolicy: "lru", tlbFlush: false,
   faultCycles: 200, writebackCycles: 100, walkCycles: 10, switchCycles: 50, quantum: 100, scheduler: "rr",
   stackBytes: 8192, heapMaxBytes: 262144, maxCycles: 10000000,
@@ -183,6 +183,29 @@ try {
         rmSync(scratch, { recursive: true, force: true });
       }
     }
+  }
+
+  // Machine mode: traps, mret, the timer interrupt and wfi, cycle by cycle (pipelined and single-cycle).
+  for (const [name, options, flags] of [["bare", { bare: true }, ["--bare"]], ["bare-single", { bare: true, model: "single-cycle" }, ["--bare", "--single-cycle"]]]) {
+    const path = join(root, "examples", "machine-mode.asm");
+    const trace = join(scratch, "bare.jsonl");
+    const out = join(scratch, "bare.json");
+    execFileSync(rvsim, ["-q", "--trace", trace, "--json", out, ...flags, path]);
+    const want = readFileSync(trace, "utf8").trim().split("\n");
+    JSON.parse(sim.load(list([readFileSync(path, "utf8")]), list(["machine-mode.asm"]), { ...defaults, ...options }));
+    const got = [];
+    for (let status = "running"; status === "running";) {
+      const r = JSON.parse(sim.step(1));
+      got.push(...r.cycles.map((c) => JSON.stringify(c)));
+      status = r.status;
+    }
+    const diff = want.findIndex((l, i) => JSON.stringify(JSON.parse(l)) !== got[i]);
+    const nat = JSON.parse(readFileSync(out, "utf8"));
+    const st = JSON.parse(sim.state(false));
+    report(`machine mode matches native, cycle by cycle: machine-mode ${name}`,
+      diff < 0 && got.length === want.length && JSON.stringify(st.machine) === JSON.stringify(nat.machine)
+        && st.processes[0].console === nat.processes[0].console && st.stats.interrupts > 0
+        ? [] : [`first difference at line ${diff} (${got.length} vs ${want.length}); machine ${JSON.stringify(st.machine)}`]);
   }
 
   {
