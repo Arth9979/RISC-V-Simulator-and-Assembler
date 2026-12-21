@@ -39,6 +39,7 @@
   --color-tred-bg: var(--tone-red-bg);
   --color-tslate: var(--tone-slate);
   --color-tslate-bg: var(--tone-slate-bg);
+  --color-on-tone: var(--on-tone);
 }
 
 :root,
@@ -66,6 +67,7 @@
   --tone-teal: #39c5cf;   --tone-teal-bg: #102629;
   --tone-red: #f85149;    --tone-red-bg: #2d1418;
   --tone-slate: #8b949e;  --tone-slate-bg: #1e242c;
+  --on-tone: #0b0d10;     /* text on a solid tone fill (the dark theme's tones are light) */
   /* categorical series (instruction mix): softer than the tones so they never read as pipeline stages */
   --cat-1: #8fa4d8; --cat-2: #d4917a; --cat-3: #9dbf8a; --cat-4: #c49ac0; --cat-5: #d9c27f; --cat-6: #7fb8b0; --cat-7: #a29a8e;
 
@@ -113,6 +115,7 @@
   --tone-teal: #0f766e;   --tone-teal-bg: #f0fdfa;
   --tone-red: #b91c1c;    --tone-red-bg: #fef2f2;
   --tone-slate: #57606a;  --tone-slate-bg: #f1f5f9;
+  --on-tone: #ffffff;     /* text on a solid tone fill (the light theme's tones are dark) */
   --cat-1: #4a62a8; --cat-2: #b0583c; --cat-3: #5a8a43; --cat-4: #8e5a8a; --cat-5: #8f7320; --cat-6: #3d8079; --cat-7: #7a7064;
 
   --diff-read-bg: rgba(37, 99, 235, 0.12);

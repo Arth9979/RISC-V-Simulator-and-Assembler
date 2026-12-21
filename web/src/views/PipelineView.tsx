@@ -139,14 +139,19 @@ export function Activity({ cycle }: { cycle: Cycle }) {
 
 // ---------------------------------------------------------------- timing diagram
 // Rows: instructions in fetch order. Columns: recorded cycles. Both axes scroll; only visible rows render.
-const ROW_H = 22
-const COL_W = 34
+// Each stage an instruction spends in a cycle is a solid block in the stage's colour, on a grid of cycle
+// columns and instruction rows. A stall is a hatched block; a squashed stage an outline struck through.
 const LABEL_W = 210
-const HEADER_H = 24
+const SIZES = {
+  md: { row: 40, col: 56, header: 32, padX: 5, padY: 6, radius: 6, text: 'text-xs', label: 'text-xs' },
+  sm: { row: 26, col: 40, header: 24, padX: 3, padY: 3, radius: 4, text: 'text-[10px]', label: 'text-2xs' },
+}
 
 interface Row { seq: number; pid: number; text: string; cells: { col: number; st: StageName; squashed: boolean; held: boolean }[] }
 
-export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; labelWidth?: number }) {
+export function Diagram({ history, labelWidth = LABEL_W, size = 'md' }: { history: Cycle[]; labelWidth?: number; size?: keyof typeof SIZES }) {
+  const z = SIZES[size]
+  const ROW_H = z.row, COL_W = z.col, HEADER_H = z.header
   const scroller = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
   const rows = useMemo(() => {
@@ -203,17 +208,23 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
     return <EmptyState icon={ChartGantt} title="No cycles yet">Step (F10) or Run (F5) to record.</EmptyState>
 
   const width = labelWidth + history.length * COL_W
+  // a 1px line at the left edge of every cycle column, starting where the label column ends
+  const columnLines = {
+    backgroundImage: 'linear-gradient(to right, var(--border-subtle) 1px, transparent 1px)',
+    backgroundSize: `${COL_W}px 100%`,
+    backgroundPosition: `${labelWidth}px 0`,
+  }
   return (
     <div className="relative h-full">
       <div ref={scroller} onScroll={onScroll} className="h-full overflow-auto">
-        <div className="relative" style={{ width, height: HEADER_H + rowsV.getTotalSize() }}>
+        <div className="relative" style={{ width, height: HEADER_H + rowsV.getTotalSize(), ...columnLines }}>
           {/* cycle numbers */}
-          <div className="sticky top-0 z-20 bg-surface" style={{ width, height: HEADER_H }}>
-            <div className="sticky left-0 z-30 flex h-full items-center border-r border-line-subtle bg-surface px-3 text-2xs font-medium text-fg-2" style={{ width: labelWidth }}>
+          <div className="sticky top-0 z-20 border-b border-line bg-surface" style={{ width, height: HEADER_H, ...columnLines }}>
+            <div className="sticky left-0 z-30 flex h-full items-center border-r border-line bg-surface px-3 text-2xs font-medium text-fg-2" style={{ width: labelWidth }}>
               Instruction
             </div>
             {colsV.getVirtualItems().map((v) => (
-              <div key={v.index} className="num absolute top-0 flex h-full items-center justify-center text-2xs text-fg-2"
+              <div key={v.index} className={cn('num absolute top-0 flex h-full items-center justify-center text-fg-2', z.label)}
                    style={{ left: labelWidth + v.start, width: COL_W }}>
                 {history[v.index].cycle}
               </div>
@@ -223,19 +234,22 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
           {rowsV.getVirtualItems().map((v) => {
             const r = rows[v.index]
             return (
-              <div key={r.seq} className="absolute left-0" style={{ top: HEADER_H + v.start, height: ROW_H, width }}>
-                <div className="sticky left-0 z-10 flex h-full items-center border-r border-line-subtle bg-surface px-3" style={{ width: labelWidth }}>
+              <div key={r.seq} className="absolute left-0 border-b border-line-subtle" style={{ top: HEADER_H + v.start, height: ROW_H, width }}>
+                <div className="sticky left-0 z-10 flex h-full items-center border-r border-line bg-surface px-3" style={{ width: labelWidth }}>
                   {multi && <span className={cn('num mr-1.5 shrink-0 text-[10px] font-semibold', TONE[pidTone(r.pid)].text)}>P{r.pid}</span>}
-                  <code className="truncate text-2xs text-fg-2" title={r.text}>{r.text}</code>
+                  <code className={cn('truncate text-fg', z.label)} title={r.text}>{r.text}</code>
                 </div>
                 {r.cells.map((c) => {
-                  const tone = c.squashed ? TONE.red : TONE[STAGE_TONE[c.st]]
+                  const cycle = history[c.col].cycle
                   return (
-                    <div key={c.col} title={c.held ? `cycle ${history[c.col].cycle}: stalled in ID` : c.squashed ? 'squashed' : `cycle ${history[c.col].cycle}: ${STAGE_TITLE[c.st]}`}
-                         className={cn('num absolute top-px flex items-center justify-center text-2xs font-semibold',
-                           c.held ? 'hatch-stall bg-surface text-fg' : [tone.soft, tone.text], c.squashed && 'line-through')}
-                         style={{ left: labelWidth + c.col * COL_W + 1, width: COL_W - 2, height: ROW_H - 2 }}>
-                      {c.st}
+                    <div key={c.col}
+                         title={c.held ? `cycle ${cycle}: stalled in ID, waiting for an operand` : c.squashed ? `cycle ${cycle}: ${STAGE_TITLE[c.st]}, squashed (wrong path)` : `cycle ${cycle}: ${STAGE_TITLE[c.st]}`}
+                         className={cn('num absolute flex items-center justify-center font-semibold', z.text,
+                           c.held ? 'hatch-stall border border-line-strong bg-elevated text-fg'
+                             : c.squashed ? 'border border-tred/70 text-tred line-through'
+                             : [TONE[STAGE_TONE[c.st]].bar, 'text-on-tone'])}
+                         style={{ left: labelWidth + c.col * COL_W + z.padX, top: z.padY, width: COL_W - 2 * z.padX, height: ROW_H - 1 - 2 * z.padY, borderRadius: z.radius }}>
+                      {c.held ? 'STALL' : c.st}
                     </div>
                   )
                 })}

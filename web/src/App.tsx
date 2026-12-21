@@ -324,8 +324,8 @@ export default function App() {
     setProgress(0)
     try {
       const r = await client.run()
-      // a run returns its last 256 cycles; older ones in between were not recorded
-      setHistory((h) => (r.cycles.length && h.length && r.cycles[0].cycle === h[h.length - 1].cycle + 1 ? h.concat(r.cycles) : r.cycles).slice(-HISTORY))
+      // a long run returns only its last 256 cycles: then the diagram starts again from those
+      setHistory((h) => (r.truncated ? r.cycles : h.concat(r.cycles)).slice(-HISTORY))
       await refresh()
     } finally {
       setBusy('idle')
