@@ -3,8 +3,9 @@
 //   const sim = new Module.Simulator();
 //   sim.assemble(source)                    -> {ok, errors: [{line, message}], listing}
 //   sim.load([sources], [names], options)   -> {ok, errors: [{file, line, message}]}
-//   sim.step(n)                             -> {status, cycles: [cycle, ...]}   (the last <= 256 cycles)
-//   sim.run(maxSteps)                       -> {status, cycles}
+//   sim.step(n)                             -> {status, cycle, cycles: [cycle, ...], truncated}
+//                                              the last <= 256 cycles; truncated: older ones were dropped
+//   sim.run(maxSteps)                       -> the same; once the program has ended, no cycles
 //   sim.state(includeEvents)                -> the same JSON as `rvsim --json`
 //   sim.memory(pid, addr, words)            -> [word, ...]
 //   sim.events(start, max)                  -> {total, events: [...]}
@@ -176,11 +177,17 @@ private:
         if (!machine_) return errorJson("no program loaded");
         // Keep the most recent cycles (all of them for short steps) for the pipeline diagram.
         std::deque<CycleInfo> recent;
+        bool truncated = false;
         Status st = machine_->status();
         for (uint64_t done = 0; done < n; done++) {
+            // finished or at the cycle limit: step() does nothing, and lastCycle() is the previous cycle again
+            if (st != Status::Running && st != Status::Breakpoint) break;
             st = machine_->step();
             recent.push_back(machine_->lastCycle());
-            if (recent.size() > kCycleHistory) recent.pop_front();
+            if (recent.size() > kCycleHistory) {
+                recent.pop_front();
+                truncated = true;
+            }
             if (st != Status::Running) break;
         }
         std::vector<std::string> cycles;
@@ -188,7 +195,7 @@ private:
         Json j;
         j.beginObject().field("status", statusName(st)).field("cycle", machine_->stats().cycles).key("cycles").beginArray();
         for (const std::string &c : cycles) j.raw(c);
-        j.endArray().endObject();
+        j.endArray().field("truncated", truncated).endObject();
         return j.str();
     }
 

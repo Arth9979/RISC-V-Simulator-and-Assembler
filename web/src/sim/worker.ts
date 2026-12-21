@@ -36,8 +36,9 @@ const reply = (id: number, result: unknown) => postMessage({ id, ok: true, resul
 async function runChunks(id: number, chunk: number) {
   pauseRequested = false
   let result: StepResult
-  for (;;) {
+  for (let chunks = 1; ; chunks++) {
     result = JSON.parse(sim!.run(chunk)) as StepResult
+    result.truncated ||= chunks > 1 // the cycles of the earlier chunks are gone
     if (result.status !== 'running' || pauseRequested) break
     postMessage({ type: 'progress', cycle: result.cycle })
     await new Promise((r) => setTimeout(r, 0)) // let a 'pause' message in
