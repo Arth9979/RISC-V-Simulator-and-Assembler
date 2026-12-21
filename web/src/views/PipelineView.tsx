@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowRightToLine, Cpu } from 'lucide-react'
-import { ABI, formatWord, hex, shortHex, type Radix } from '../format'
-import { STAGES, type Cycle, type ProcessState, type Region, type StageName } from '../sim/types'
-import { Button, cn, EmptyState, Pill, Section, Segmented } from '../ui/primitives'
+import { ABI, shortHex } from '../format'
+import { STAGES, type Cycle, type StageName } from '../sim/types'
+import { Button, cn, EmptyState, Pill, Section } from '../ui/primitives'
 import { EVENT_TONE, pidTone, STAGE_TONE, TONE, type Tone } from '../ui/semantics'
 import { Split } from '../ui/Split'
 import { COMPACT, useMedia } from '../ui/useMedia'
@@ -14,15 +14,9 @@ interface Props {
   cycle: Cycle | null
   history: Cycle[]
   singleCycle: boolean
-  proc: ProcessState | undefined
-  regions: Region[]
-  radix: Radix
-  onRadix: (r: Radix) => void
-  onShowAddress: (addr: number) => void
-  picker?: ReactNode            // which process's registers (when there are several)
 }
 
-export function PipelineView({ cycle, history, singleCycle, proc, regions, radix, onRadix, onShowAddress, picker }: Props) {
+export function PipelineView({ cycle, history, singleCycle }: Props) {
   const compact = useMedia(COMPACT)
   const stages = (
     <Section title={singleCycle ? 'Single-cycle CPU' : 'Stages'} className="h-full"
@@ -37,14 +31,6 @@ export function PipelineView({ cycle, history, singleCycle, proc, regions, radix
       )}
     </Section>
   )
-  const registers = (
-    <Section title="Registers" className="h-full"
-             actions={<div className="flex items-center gap-2">{picker}<Segmented label="Register format" value={radix} onChange={onRadix}
-                                 options={[{ value: 'hex', label: 'Hex' }, { value: 'dec', label: 'Dec' }, { value: 'udec', label: 'Unsigned' }]} /></div>}>
-      {proc ? <Registers registers={proc.registers} pc={proc.pc} radix={radix} cycle={cycle?.cycle ?? 0} regions={regions} onShowAddress={onShowAddress} />
-        : <p className="p-3 text-xs text-fg-2">Registers appear once the program starts.</p>}
-    </Section>
-  )
   const diagram = (
     <Section title="Timing diagram" className="h-full" bodyClassName="overflow-hidden"
              actions={<span className="num text-2xs text-fg-2">{history.length.toLocaleString()} cycles recorded · scroll for earlier ones</span>}>
@@ -52,15 +38,12 @@ export function PipelineView({ cycle, history, singleCycle, proc, regions, radix
     </Section>
   )
   return (
-    <Split id="pipeline" initial={0.76} minFirst={360} minSecond={230}>
-      {singleCycle ? stages : (
-        <Split id="pipeline-stages" orientation="vertical" initial={0.36} minFirst={110} minSecond={120} stacked={['auto', '60vh']}>
-          {stages}
-          {diagram}
-        </Split>
-      )}
-      {registers}
-    </Split>
+    singleCycle ? stages : (
+      <Split id="pipeline-stages" orientation="vertical" initial={0.36} minFirst={110} minSecond={120} stacked={['auto', '60vh']}>
+        {stages}
+        {diagram}
+      </Split>
+    )
   )
 }
 
@@ -266,48 +249,6 @@ export function Diagram({ history, labelWidth = LABEL_W }: { history: Cycle[]; l
           Latest
         </Button>
       )}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------- registers
-function usePrevious<T>(value: T): T | undefined {
-  const ref = useRef<T | undefined>(undefined)
-  const prev = ref.current
-  useEffect(() => {
-    ref.current = value
-  }, [value])
-  return prev
-}
-
-function Registers({ registers, pc, radix, cycle, regions, onShowAddress }:
-  { registers: number[]; pc: number; radix: Radix; cycle: number; regions: Region[]; onShowAddress: (a: number) => void }) {
-  const prev = usePrevious(registers)
-  const isAddress = (v: number) => v !== 0 && regions.some((r) => v >= r.start && v < Math.max(r.end, r.start + 1))
-  return (
-    <div className="text-xs">
-      <div className="flex h-6 items-center border-b border-line px-3">
-        <span className="num w-9 text-fg-2">pc</span>
-        <span className="num ml-auto text-tblue">{hex(pc)}</span>
-      </div>
-      {registers.map((v, r) => {
-        const changed = !!prev && prev[r] !== v
-        return (
-          <div key={changed ? `${r}-${cycle}` : r}
-               className={cn('flex h-5 items-center border-b border-line-subtle px-3 last:border-0', changed && 'flash-change')}>
-            <span className="num w-9 text-fg-2">x{r}</span>
-            <span className="w-10 text-fg-2">{ABI[r]}</span>
-            {isAddress(v) ? (
-              <button type="button" onClick={() => onShowAddress(v)} title="Show this address in Memory"
-                      className="num ml-auto text-fg underline decoration-line-strong underline-offset-2 hover:text-tblue hover:decoration-tblue">
-                {formatWord(v, radix)}
-              </button>
-            ) : (
-              <span className={cn('num ml-auto', v === 0 ? 'text-fg-3' : 'text-fg')}>{formatWord(v, radix)}</span>
-            )}
-          </div>
-        )
-      })}
     </div>
   )
 }

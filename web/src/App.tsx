@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen, Check, ChevronsRight, Code2, Copy, Download, FastForward, FilePlus2, FolderOpen, Keyboard, Moon, PanelLeftClose, PanelLeftOpen,
-  Pause, Play, Plus, RotateCcw, Settings, Share2, StepForward, Sun, Terminal, X,
+  PanelRight, Pause, Play, Plus, RotateCcw, Settings, Share2, StepForward, Sun, Terminal, X,
 } from 'lucide-react'
 import { Editor, type EditorApi } from './editor/Editor'
 import { EXAMPLES, PROCESS_EXAMPLE, PROCESS_EXAMPLES, processExample } from './examples'
@@ -22,7 +22,8 @@ import { ProcessesView } from './views/ProcessesView'
 import { AnalyticsView } from './views/AnalyticsView'
 import { EventsView } from './views/EventsView'
 import { SettingsDrawer } from './views/SettingsDrawer'
-import { Button, cn, CountBadge, IconButton, Kbd, Modal, Pill, Tip, TooltipProvider } from './ui/primitives'
+import { RegistersPanel } from './views/RegistersPanel'
+import { Button, cn, IconButton, Kbd, Modal, Pill, Tip, TooltipProvider } from './ui/primitives'
 import { pidTone, TONE } from './ui/semantics'
 import { Split } from './ui/Split'
 import { COMPACT, useMedia } from './ui/useMedia'
@@ -31,6 +32,7 @@ const STORAGE_FILES = 'rvsim.files'
 const STORAGE_OPTIONS = 'rvsim.options'
 const STORAGE_THEME = 'rvsim.theme'
 const STORAGE_SIDEBAR = 'rvsim.sidebar'
+const SESSION_REGISTERS = 'rvsim.registers'   // sessionStorage: the registers panel is open ('1') or closed ('0')
 const HISTORY = 2000 // cycles kept for the timing diagram
 
 function readStorage(key: string): string | null {
@@ -97,8 +99,10 @@ function initialWorkspace(): Workspace {
 }
 
 // ---------------------------------------------------------------- pages (hash routes)
-const PAGES = ['pipeline', 'datapath', 'memory', 'vm', 'cache', 'processes', 'analytics', 'events'] as const
+const PAGES = ['pipeline', 'datapath', 'vm', 'cache', 'memory', 'processes', 'analytics', 'events'] as const
 type Page = (typeof PAGES)[number]
+// Tabs in groups, with a thin divider between: execution · an access's path (translate, cache, memory) · processes · measurements
+const PAGE_GROUPS: Page[][] = [['pipeline', 'datapath'], ['vm', 'cache', 'memory'], ['processes'], ['analytics', 'events']]
 const PAGE_TITLE: Record<Page, string> = {
   pipeline: 'Pipeline', datapath: 'Datapath', memory: 'Memory', vm: 'Virtual memory', cache: 'Cache', processes: 'Processes', analytics: 'Analytics', events: 'Events',
 }
@@ -126,8 +130,9 @@ const SHORTCUTS: [string[], string][] = [
   [['Esc'], 'Pause'],
   [['Shift', 'F5'], 'Reset (assemble and restart)'],
   [['F9'], 'Toggle a breakpoint on the current editor line'],
-  [['Alt', '1 – 8'], 'Pipeline, Datapath, Memory, Virtual memory, Cache, Processes, Analytics, Events'],
+  [['Alt', '1 – 8'], 'The views, in tab order (views of subsystems that are off are skipped)'],
   [['Ctrl', 'B'], 'Show or hide the program sidebar'],
+  [['Alt', 'R'], 'Show or hide the registers panel'],
   [['Ctrl', 'S'], 'Save the program in this tab as a .asm file'],
   [['Ctrl', 'O'], 'Open a .asm file into this tab'],
   [['?'], 'This list'],
@@ -146,6 +151,11 @@ export default function App() {
     return s === 'output' || s === 'closed' ? s : 'code'
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<'cpu' | undefined>()
+  const [registersOpen, setRegistersOpen] = useState(() => {
+    try { return sessionStorage.getItem(SESSION_REGISTERS) !== '0' } catch { return true }
+  })
+  const [eventsSeen, setEventsSeen] = useState(0)   // events in the log when the Events view was last open
   const [helpOpen, setHelpOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -192,6 +202,9 @@ export default function App() {
     writeStorage(STORAGE_THEME, theme)
   }, [theme])
   useEffect(() => writeStorage(STORAGE_SIDEBAR, sidebar), [sidebar])
+  useEffect(() => {
+    try { sessionStorage.setItem(SESSION_REGISTERS, registersOpen ? '1' : '0') } catch { /* storage unavailable */ }
+  }, [registersOpen])
   useEffect(() => writeStorage(STORAGE_FILES, JSON.stringify({ files: files.map((f) => ({ name: f.name, source: f.source, saved: f.saved, breakpoints: f.breakpoints, nice: f.nice })), active: ws.active })), [files, ws.active])
   useEffect(() => writeStorage(STORAGE_OPTIONS, JSON.stringify(options)), [options])
   useEffect(() => {
@@ -290,6 +303,7 @@ export default function App() {
     eventsRef.current = []
     snapshotRef.current = null
     setEvents([])
+    setEventsSeen(0)
     await refresh()
     return true
   }, [client, files, refresh])
@@ -478,9 +492,23 @@ export default function App() {
     fileInput.current?.click()
   }
 
+  // ---------------------------------------------------------------- views: a subsystem that is off has no tab
+  const pageShown = (p: Page) => (p === 'vm' ? options.virtualMemory : p === 'cache' ? options.icache || options.dcache : true)
+  const visiblePages = PAGES.filter(pageShown)
+  const shownNow = pageShown(page)
+  useEffect(() => {
+    if (!shownNow) goTo('pipeline')
+    // goTo only sets the hash
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownNow])
+  useEffect(() => {
+    if (page === 'events') setEventsSeen(events.length)
+  }, [page, events.length])
+  const openSettings = (section?: 'cpu') => { setSettingsSection(section); setSettingsOpen(true) }
+
   // ---------------------------------------------------------------- keyboard shortcuts
-  const actions = useRef({ step, run, animate, pause, reset, saveFile })
-  actions.current = { step, run, animate, pause, reset, saveFile }
+  const actions = useRef({ step, run, animate, pause, reset, saveFile, visiblePages })
+  actions.current = { step, run, animate, pause, reset, saveFile, visiblePages }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = actions.current
@@ -490,7 +518,12 @@ export default function App() {
       else if (e.key === 'F6') { e.preventDefault(); if (busy === 'animating') a.pause(); else if (busy === 'idle') a.animate() }
       else if (e.key === 'F9') { e.preventDefault(); editorApi.current?.toggleBreakpointAtCursor() }
       else if (e.key === 'Escape' && busy !== 'idle') a.pause()
-      else if (e.altKey && /^[1-8]$/.test(e.key)) { e.preventDefault(); goTo(PAGES[Number(e.key) - 1]) }
+      else if (e.altKey && /^Digit[1-8]$/.test(e.code)) {
+        e.preventDefault()
+        const p = a.visiblePages[Number(e.code.slice(5)) - 1]
+        if (p) goTo(p)
+      }
+      else if (e.altKey && e.code === 'KeyR') { e.preventDefault(); setRegistersOpen((o) => !o) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); setSidebar((s) => (s === 'closed' ? 'code' : 'closed')) }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); a.saveFile() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); fileMode.current = 'replace'; fileInput.current?.click() }
@@ -537,19 +570,17 @@ export default function App() {
     : status === 'cycle-limit' ? <Pill tone="red">Cycle limit</Pill>
     : <Pill>Paused</Pill>
 
-  const off = <span className="rounded-[3px] border border-line px-1 text-[10px] text-fg-2">OFF</span>
-  const badges: Record<Page, ReactNode> = {
-    pipeline: null,
-    datapath: null,
-    memory: null,
-    vm: !options.virtualMemory ? off
-      : loaded && snapshot?.state.vm?.pageFaults ? <CountBadge>{snapshot.state.vm.pageFaults.toLocaleString()}</CountBadge> : null,
-    cache: !options.icache && !options.dcache ? off
-      : loaded && stats?.cacheStallCycles ? <CountBadge>{((snapshot?.state.caches?.icache?.stats.misses ?? 0) + (snapshot?.state.caches?.dcache?.stats.misses ?? 0)).toLocaleString()}</CountBadge> : null,
-    processes: multi ? <CountBadge>{files.length}</CountBadge> : null,
-    analytics: pipelined && stats?.mispredictions ? <CountBadge>{stats.mispredictions.toLocaleString()}</CountBadge> : null,
-    events: loaded && events.length ? <CountBadge>{events.length.toLocaleString()}</CountBadge> : null,
+  // Tab markers with one meaning each. A dot: this view has something new this cycle (absolutely placed,
+  // so tabs never move). Events: how many were logged since the Events view was last open.
+  const dots: Partial<Record<Page, string>> = {}
+  if (lastCycle) {
+    if (lastCycle.events.some((e) => e.kind === 'page-fault' || e.kind === 'eviction')) dots.vm = 'Page fault or eviction this cycle'
+    if ([lastCycle.cache?.i, lastCycle.cache?.d].some((a) => a && !a.hit)) dots.cache = 'Cache miss this cycle'
+    if (lastCycle.mem?.write) dots.memory = 'Memory written this cycle'
+    if (lastCycle.events.some((e) => e.kind === 'context-switch' || e.kind === 'exit' || e.kind === 'kill' || e.kind === 'sleep' || e.kind === 'wake'))
+      dots.processes = 'Scheduler event this cycle'
   }
+  const unseen = loaded && page !== 'events' ? Math.max(0, events.length - eventsSeen) : 0
 
   const tabs = (
     <div className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-line bg-canvas" role="tablist" aria-label="Programs, one process each">
@@ -586,12 +617,12 @@ export default function App() {
 
   const sidebarPanel = (
     <aside className="flex h-full flex-col border-r border-line bg-surface" aria-label="Program">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
+      <div className="flex h-10 shrink-0 items-stretch gap-1 border-b border-line px-2">
         <SideTab active={sidebar === 'code'} onClick={() => setSidebar('code')} icon={Code2}>Code</SideTab>
         <SideTab active={sidebar === 'output'} onClick={() => setSidebar('output')} icon={Terminal}>
           Output{hasOutput && <span className="size-1.5 rounded-full bg-focus" aria-hidden />}
         </SideTab>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1 self-center">
           {sidebar === 'code' && (diagnostics.length
             ? <Pill tone="red">{diagnostics.length} error{diagnostics.length > 1 ? 's' : ''}</Pill>
             : !loaded && snapshot ? <Pill tone="amber">edited · restarts on next step</Pill>
@@ -612,19 +643,34 @@ export default function App() {
     <div className="flex h-full min-w-0 flex-col">
       {/* The active underline is drawn inside the tab (inset shadow), so nothing pokes past the bar: an x-scrolling
           box with even 1px of vertical overflow shows a vertical scrollbar too. */}
-      <nav className="flex h-10 shrink-0 items-stretch gap-1 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-2" aria-label="Views">
-        {PAGES.map((p, i) => (
-          <Tip key={p} content={<>{PAGE_TITLE[p]} <Kbd>Alt+{i + 1}</Kbd></>}>
-            <a href={`#/${p}`} aria-current={page === p ? 'page' : undefined}
-               className={cn('flex shrink-0 items-center gap-1.5 px-3 text-[13px] transition-colors',
-                 page === p ? 'text-fg shadow-[inset_0_-2px_0_var(--accent-focus)]' : 'text-fg-2 hover:text-fg')}>
-              {PAGE_TITLE[p]}{badges[p]}
-            </a>
-          </Tip>
+      <nav className="flex h-10 shrink-0 items-stretch overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-2" aria-label="Views">
+        {PAGE_GROUPS.map((g) => g.filter(pageShown)).filter((g) => g.length).map((g, gi) => (
+          <Fragment key={g[0]}>
+            {gi > 0 && <span className="mx-2 h-4 w-px shrink-0 self-center bg-line" aria-hidden />}
+            {g.map((p) => {
+              const note = p === 'events' ? (unseen ? `${unseen.toLocaleString()} new since you last looked` : null) : dots[p]
+              return (
+                <Tip key={p} content={<>{PAGE_TITLE[p]} <Kbd>Alt+{visiblePages.indexOf(p) + 1}</Kbd>{note && <span className="text-fg-2"> · {note}</span>}</>}>
+                  <a href={`#/${p}`} aria-current={page === p ? 'page' : undefined}
+                     className={cn('relative flex shrink-0 items-center px-3 text-[13px] transition-colors',
+                       p === 'events' && 'pr-8',   // room for the count, whether or not it shows
+                       page === p ? 'text-fg shadow-[inset_0_-2px_0_var(--accent-focus)]' : 'text-fg-2 hover:text-fg')}>
+                    {PAGE_TITLE[p]}
+                    {p !== 'events' && dots[p] && <span className="absolute top-2.5 right-1 size-1.5 rounded-full bg-focus" aria-hidden />}
+                    {p === 'events' && unseen > 0 && (
+                      <span className="num absolute top-1/2 right-1.5 flex h-4 min-w-4 -translate-y-1/2 items-center justify-center rounded bg-hover px-1 text-[10px] font-medium text-fg-2">
+                        {unseen > 99 ? '99+' : unseen}
+                      </span>
+                    )}
+                    {note && <span className="sr-only"> ({note})</span>}
+                  </a>
+                </Tip>
+              )
+            })}
+          </Fragment>
         ))}
         {/* chips that do not fit wrap onto a second line, which is clipped: they drop out from the right instead of squeezing */}
         <div className="ml-auto hidden h-[20px] min-w-0 flex-1 flex-wrap justify-end gap-1 self-center overflow-hidden pl-2 xl:flex">
-          <ConfigChip>{pipelined ? '5-stage' : 'single-cycle'}</ConfigChip>
           {pipelined && <ConfigChip>{options.forwarding ? 'forwarding' : 'no forwarding'}</ConfigChip>}
           {pipelined && <ConfigChip>{options.predictor === 'static' ? 'static BP' : `${options.predictor} BP`}{options.rasEntries > 0 && ' + RAS'}</ConfigChip>}
           {multi && <ConfigChip>{schedulerInfo(options.scheduler).short}{options.scheduler === 'fcfs' ? '' : ` ${options.quantum}`}</ConfigChip>}
@@ -633,11 +679,9 @@ export default function App() {
             options.dcache && `D$ ${options.dcacheSize / 1024 >= 1 ? options.dcacheSize / 1024 + 'K' : options.dcacheSize + 'B'}`].filter(Boolean).join(' ')}</ConfigChip>}
         </div>
       </nav>
-      <main className="min-h-0 flex-1 overflow-auto p-2">
-        {page === 'pipeline' && (
-          <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} proc={proc} picker={picker}
-                        regions={vmProc?.regions ?? []} radix={radix} onRadix={setRadix} onShowAddress={showAddress} />
-        )}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      <main className="min-h-0 min-w-0 flex-1 overflow-auto p-2">
+        {page === 'pipeline' && <PipelineView cycle={lastCycle} history={loaded ? history : []} singleCycle={!pipelined} />}
         {page === 'datapath' && <DatapathView history={loaded ? history : []} pipelined={pipelined} />}
         {page === 'memory' && (
           <div className="h-full overflow-hidden rounded-md border border-line bg-surface">
@@ -676,6 +720,14 @@ export default function App() {
           </div>
         )}
       </main>
+      {registersOpen && (
+        <aside className="h-72 shrink-0 px-2 pb-2 md:h-auto md:w-[280px] md:py-2 md:pr-2 md:pl-0">
+          <RegistersPanel registers={proc?.registers ?? null} pc={proc?.pc ?? null} radix={radix} onRadix={setRadix}
+                          cycle={lastCycle?.cycle ?? 0} regions={vmProc?.regions ?? []} onShowAddress={showAddress}
+                          onClose={() => setRegistersOpen(false)} picker={picker} />
+        </aside>
+      )}
+      </div>
     </div>
   )
 
@@ -732,8 +784,14 @@ export default function App() {
           </div>
           <div className="ml-auto flex items-center gap-1 md:gap-3">
             {statusPill}
-            <div className="num hidden gap-3 text-xs text-fg-2 sm:flex">
+            <div className="num hidden items-center gap-1.5 text-xs text-fg-2 sm:flex">
+              <Tip content="Change in Settings">
+                <button type="button" onClick={() => openSettings('cpu')}
+                        className="-mx-1 rounded px-1 py-0.5 transition-colors hover:bg-hover hover:text-fg">{pipelined ? '5-stage' : 'single-cycle'}</button>
+              </Tip>
+              <span aria-hidden>·</span>
               <span>cycle <span className="text-fg">{(stats?.cycles ?? 0).toLocaleString()}</span></span>
+              <span aria-hidden>·</span>
               <span>CPI <span className="text-fg">{stats?.instructions ? stats.cpi.toFixed(2) : '–'}</span></span>
             </div>
             <div className="hidden h-5 w-px bg-line md:block" aria-hidden />
@@ -746,7 +804,9 @@ export default function App() {
             <IconButton icon={Keyboard} label="Keyboard shortcuts" tip={<>Keyboard shortcuts <Kbd>?</Kbd></>} onClick={() => setHelpOpen(true)} className="hidden md:inline-flex" />
             <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
                         onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
-            <IconButton icon={Settings} label="Settings" onClick={() => setSettingsOpen(true)} />
+            <IconButton icon={PanelRight} label={registersOpen ? 'Hide registers' : 'Show registers'} tip={<>{registersOpen ? 'Hide' : 'Show'} registers <Kbd>Alt+R</Kbd></>}
+                        onClick={() => setRegistersOpen((o) => !o)} aria-pressed={registersOpen} className={registersOpen ? 'text-fg' : undefined} />
+            <IconButton icon={Settings} label="Settings" onClick={() => openSettings()} />
           </div>
         </header>
 
@@ -773,7 +833,7 @@ export default function App() {
           ) : compact ? (
             <div className="min-w-0 flex-1">{sidebarPanel}</div>
           ) : (
-            <Split id="shell" initial={0.32} minFirst={280} minSecond={420}>
+            <Split id="shell" initial={0.38} minFirst={280} minSecond={420}>
               {sidebarPanel}
               {workspace}
             </Split>
@@ -781,7 +841,7 @@ export default function App() {
         </div>
       </div>
 
-      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} applied={options} onApply={applyOptions} />
+      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} applied={options} onApply={applyOptions} section={settingsSection} />
 
       <Modal open={helpOpen} onOpenChange={setHelpOpen} title="Keyboard shortcuts">
         <table className="w-full text-xs">
@@ -828,7 +888,8 @@ export default function App() {
 function SideTab({ active, onClick, icon: Icon, children }: { active: boolean; onClick: () => void; icon: typeof Code2; children: ReactNode }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active}
-            className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded px-2 text-xs transition-colors', active ? 'bg-hover text-fg' : 'text-fg-2 hover:text-fg')}>
+            className={cn('flex min-w-0 items-center gap-1.5 px-2 text-xs transition-colors',
+              active ? 'text-fg shadow-[inset_0_-2px_0_var(--accent-focus)]' : 'text-fg-2 hover:text-fg')}>
       <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
       {children}
     </button>

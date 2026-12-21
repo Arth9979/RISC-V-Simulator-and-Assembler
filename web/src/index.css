@@ -273,6 +273,20 @@
 .editor .cm-stage-EX { background: color-mix(in srgb, var(--tone-amber) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-amber); }
 .editor .cm-stage-MEM { background: color-mix(in srgb, var(--tone-purple) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-purple); }
 .editor .cm-stage-WB { background: color-mix(in srgb, var(--tone-teal) 7%, transparent); box-shadow: inset 2px 0 0 var(--tone-teal); }
+/* gutters total ~48px: breakpoints 14 + line numbers ~23 + a narrow error-marker column */
+.editor .cm-gutter-lint {
+  width: 10px;
+}
+.editor .cm-gutter-lint .cm-gutterElement {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.editor .cm-gutter-lint .cm-lint-marker {
+  width: 8px;
+  height: 8px;
+}
 .editor .cm-tooltip {
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);

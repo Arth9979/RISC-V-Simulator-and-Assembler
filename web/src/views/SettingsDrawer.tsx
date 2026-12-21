@@ -16,13 +16,24 @@ interface Props {
   onOpenChange: (v: boolean) => void
   applied: Options
   onApply: (o: Options) => void
+  section?: 'cpu'               // open at this group, with its first control focused
 }
 
-export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) {
+export function SettingsDrawer({ open, onOpenChange, applied, onApply, section }: Props) {
   const [draft, setDraft] = useState(applied)
   useEffect(() => {
     if (open) setDraft(applied)
   }, [open, applied])
+  useEffect(() => {
+    if (!open || !section) return
+    // after the dialog has focused its own panel
+    const t = setTimeout(() => {
+      const group = document.getElementById(`settings-${section}`)
+      group?.scrollIntoView({ block: 'start' })
+      group?.querySelector<HTMLElement>('[data-state="on"], button, select, input')?.focus()
+    }, 0)
+    return () => clearTimeout(t)
+  }, [open, section])
   const dirty = JSON.stringify(draft) !== JSON.stringify(applied)
   const set = <K extends keyof Options>(k: K, v: Options[K]) => setDraft((d) => ({ ...d, [k]: v }))
   const pipelined = draft.model === 'pipelined'
@@ -40,7 +51,7 @@ export function SettingsDrawer({ open, onOpenChange, applied, onApply }: Props) 
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} title="Settings" footer={footer}>
-      <Group title="CPU and pipeline">
+      <Group id="settings-cpu" title="CPU and pipeline">
         <Row label="CPU model">
           <Segmented size="md" label="CPU model" value={draft.model} onChange={(v) => set('model', v)}
                      options={[{ value: 'pipelined', label: '5-stage pipeline' }, { value: 'single-cycle', label: 'Single-cycle' }]} />
@@ -200,9 +211,9 @@ function CacheRows({ name, on, size, block, ways, onChange }:
   )
 }
 
-function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Group({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="border-b border-line px-4 py-3">
+    <section id={id} className="border-b border-line px-4 py-3">
       <header className="mb-1 flex items-center">
         <h3 className="text-2xs font-medium tracking-wide text-fg-2 uppercase">{title}</h3>
         {action && <div className="ml-auto">{action}</div>}

@@ -117,8 +117,11 @@ export function Split({ id, orientation = 'horizontal', initial, minFirst = 120,
         onDoubleClick={() => setShare(initial)}
         className={cn('group flex shrink-0 items-center justify-center outline-none', horizontal ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize')}
       >
-        <div className={cn('rounded-full transition-colors group-hover:bg-focus group-focus-visible:bg-focus', dragging ? 'bg-focus' : 'bg-transparent',
-          horizontal ? 'h-12 w-px' : 'h-px w-12')} />
+        {/* a short grip at rest; the whole edge lights up while hovered or dragged */}
+        <div className={cn('rounded-full transition-all duration-150 group-hover:bg-focus group-focus-visible:bg-focus',
+          dragging ? 'bg-focus' : 'bg-line-strong',
+          horizontal ? cn('w-px group-hover:h-full group-focus-visible:h-full', dragging ? 'h-full' : 'h-8')
+            : cn('h-px group-hover:w-full group-focus-visible:w-full', dragging ? 'w-full' : 'w-8'))} />
       </div>
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children[1]}</div>
     </div>
